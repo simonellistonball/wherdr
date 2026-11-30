@@ -61,6 +61,7 @@ export const transcripts = {
   chat: (p: TranscriptPane, o: Parameters<Machine['transcripts']['chat']>[1] = {}) => trFor(p).chat(p, o),
   preview: (p: TranscriptPane) => trFor(p).preview(p),
   image: (p: TranscriptPane, file: string | null, ref: string | null, i: number) => trFor(p).image(p, file, ref, i),
+  toolCall: (p: TranscriptPane, file: string | null, line: string | null, id: string | null) => trFor(p).toolCall(p, file, line, id),
   model: (p: TranscriptPane) => trFor(p).model(p),
   locate: (p: TranscriptPane) => trFor(p).locate(p),
   pendingTool: (p: TranscriptPane, tool?: string | null) => trFor(p).pendingTool(p, tool),

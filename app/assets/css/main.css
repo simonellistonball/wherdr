@@ -1423,6 +1423,11 @@ html.reordering, html.reordering * { cursor: grabbing !important; }
 .tool-row b { font-weight: 500; flex: none; }
 .tool-row span { font: 400 12px/1.2 var(--mono); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .tool-row.err b, .tool-row.err .iconify { color: var(--rose); }
+/* A tool row that expands (ChatView, ToolCallDetail): the whole row is the button. */
+.tool-row-open { width: 100%; border: 0; background: none; text-align: left; cursor: pointer; font: inherit; }
+.tool-row-open:hover, .tool-row-open.open { color: var(--text); }
+.tool-row-open .tool-row-chev { margin-left: auto; flex: none; }
+@media (pointer: coarse) { .tool-row-open { min-height: 36px; } }
 
 /* omp's tool calls: each group is a console (ChatView, OmpTool.vue) in the
    vocabulary of omp's activity line — braille spinner, │ rules, mono, omp's

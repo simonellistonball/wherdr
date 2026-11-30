@@ -12,6 +12,7 @@ import { hasTranscript, transcriptKind } from '../../shared/agentKind'
 import { type CommandTemplate, ompCommandTemplates } from './slash'
 import { fmt } from '../../shared/message'
 import { pastedBlocks } from '../../shared/pastedText'
+import { type ToolDetail, claudeToolDetail, codexToolDetail } from '../../shared/toolDetail'
 import { createActivity } from '../../shared/integrations'
 
 // Backward reading by windows until there are enough messages: Claude's
@@ -471,6 +472,7 @@ export function parseClaude(lines: Lines, home = ''): Parsed {
           items.push(replyItem({ role: 'assistant', text: clip(reply), ts }, ref, block))
         } else if (part.type === 'tool_use') {
           const t: ChatItem = { role: 'tool', name: part.name, text: clip(toolSummary(part.name, part.input, home), 300), ts }
+          if (ref && typeof part.id === 'string' && part.id.length <= 200) t.call = { line: ref, id: part.id }
           tools.set(part.id, t)
           items.push(t)
         }
@@ -649,6 +651,7 @@ export function parseCodex(lines: Lines): Parsed {
       } else if (p.action && p.action.command) summary = ([] as string[]).concat(p.action.command).join(' ')
       const t: ChatItem = { role: 'tool', name: p.name || 'shell', text: clip(String(summary), 300), ts }
       if (typeof p.call_id === 'string') calls.set(p.call_id, t)
+      if (ref && typeof p.call_id === 'string' && p.call_id.length <= 200) t.call = { line: ref, id: p.call_id }
       items.push(t)
     } else if ((p.type === 'function_call_output' || p.type === 'custom_tool_call_output') && Array.isArray(p.output)) {
       // Images a tool returned (view_image…), re-read on demand from this line.
@@ -1404,6 +1407,60 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now }:
     } catch { return null }
   }
 
+  // A tool call expanded in the conversation (GET /api/chat/tool): its line
+  // ("start:length") read again, then the lines after it, by windows, until
+  // its result (Claude's tool_result, Codex's *_output) with that id, at most
+  // TOOL_SCAN bytes on. No result yet: the tool still runs (`output: null`).
+  const TOOL_SCAN = 8 * 1024 * 1024
+  const TOOL_WINDOW = 256 * 1024
+  async function toolCall(pane: TranscriptPane, fileId: string | null, line: string | null, id: string | null): Promise<ToolDetail | null> {
+    const loc = await locate(pane)
+    if (!loc || path.basename(loc.file) !== fileId || !id || id.length > 200) return null
+    const kind = transcriptKind(loc.file) || pane.agent
+    if (kind !== 'claude' && kind !== 'codex') return null
+    const m = /^(\d+):(\d+)$/.exec(String(line || ''))
+    if (!m) return null
+    const off = Number(m[1])
+    const len = Number(m[2])
+    if (len > 60 * 1024 * 1024) return null
+    let d: Json
+    try { d = JSON.parse(stripBlobs((await fs.read(loc.file, off, len)).toString('utf8'))) }
+    catch { return null }
+    const codex = kind === 'codex'
+    const call: Json | undefined = codex
+      ? (d.payload && d.payload.call_id === id ? d.payload : undefined)
+      : (Array.isArray(d.message?.content) ? d.message.content.find((p: Json) => p && p.type === 'tool_use' && p.id === id) : undefined)
+    if (!call) return null
+    const found = (v: Json): Json | null => {
+      if (codex) {
+        const p = v.payload
+        return p && p.call_id === id && /_output$/.test(String(p.type || '')) ? p : null
+      }
+      const c = v.message?.content
+      return Array.isArray(c) ? c.find((p: Json) => p && p.type === 'tool_result' && p.tool_use_id === id) || null : null
+    }
+    let result: Json | null = null
+    try {
+      const size = (await fs.stat(loc.file)).size
+      let pos = off + len + 1
+      let carry = ''
+      const end = Math.min(size, pos + TOOL_SCAN)
+      while (pos < end && !result) {
+        const n = Math.min(TOOL_WINDOW, end - pos)
+        const chunk = carry + (await fs.read(loc.file, pos, n)).toString('utf8')
+        pos += n
+        const parts = chunk.split('\n')
+        carry = pos < end ? parts.pop() || '' : ''
+        for (const l of parts) {
+          if (!l.includes(id)) continue
+          try { result = found(JSON.parse(stripBlobs(l))) } catch { /* a line still being written */ }
+          if (result) break
+        }
+      }
+    } catch { /* the call alone */ }
+    return codex ? codexToolDetail(call, result) : claudeToolDetail(String(call.name || ''), call.input, result)
+  }
+
   // Last model written in the transcript. Backward reading by windows
   // (up to MODEL_MAX_BYTES), then only the part added since. omp writes its
   // model and its thinking level in separate entries: each is the latest of
@@ -1530,7 +1587,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now }:
     claudeAskCache.delete(paneId)
   }
 
-  return { chat, preview, latestReply, image, forget, locate, model, observe, wasActive: activity.was, search, pendingTool, pendingAsk, pendingClaudeQuestions }
+  return { chat, preview, latestReply, image, toolCall, forget, locate, model, observe, wasActive: activity.was, search, pendingTool, pendingAsk, pendingClaudeQuestions }
 }
 
 export type Transcripts = ReturnType<typeof createTranscripts>

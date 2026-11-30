@@ -1,4 +1,5 @@
 // Types shared between the server (Nitro) and the app (Vue).
+import type { ToolCallRef } from './toolDetail'
 import type { TaskHit } from './taskSearch'
 import type { TabLayout } from './layout'
 import type { CodexStatus } from './codexStatus'
@@ -281,6 +282,9 @@ export interface ChatItem {
   job?: { id: string, tool: string, out: string }
   // omp tools: shown the way omp's terminal shows them (see server/utils/ompTools.ts).
   omp?: OmpToolView
+  // Claude / Codex tools: where to read the call again when it is expanded
+  // (GET /api/chat/tool, shared/toolDetail.ts).
+  call?: ToolCallRef
 }
 // An omp tool call: omp's own title ("Bash", "Grep"…), its target (command,
 // path with its line range, pattern, query), counts, wall time, and the end
