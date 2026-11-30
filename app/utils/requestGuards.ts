@@ -31,3 +31,24 @@ export function skipWhileBusy<A extends unknown[]>(fn: (...a: A) => Promise<unkn
     Promise.resolve().then(() => fn(...a)).catch(() => {}).finally(() => { busy = false })
   }
 }
+
+// ---------------------------------------------------------------- a sign-in proxy
+// Behind a sign-in proxy (Authentik, oauth2-proxy… as Traefik forward-auth),
+// a request made once its cookie has expired is redirected to the sign-in
+// page. fetch would follow it to another origin, which the page's CSP
+// (connect-src) blocks: every request would then fail like a network cut.
+// api() asks fetch not to follow redirects (wherdr's API never redirects),
+// so such a reply is seen (`opaqueredirect`), and the page is loaded again
+// at the top level, where the proxy can sign in again (silently while its
+// own session lasts). At most once per RELOAD_GAP_MS, so a proxy that keeps
+// refusing cannot make the page loop.
+export const RELOAD_GAP_MS = 60_000
+const RELOAD_KEY = 'wherdr:auth-reload-at'
+export function signInAgain(now = Date.now(), reload = () => location.reload()): boolean {
+  let last = 0
+  try { last = Number(sessionStorage.getItem(RELOAD_KEY)) || 0 } catch { /* no storage: reload anyway */ }
+  if (now - last < RELOAD_GAP_MS) return false
+  try { sessionStorage.setItem(RELOAD_KEY, String(now)) } catch { /* same */ }
+  reload()
+  return true
+}

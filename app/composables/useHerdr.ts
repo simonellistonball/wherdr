@@ -1,7 +1,7 @@
 // Global app state: live agents (WebSocket /ws/events), device
 // settings, lock, API calls. Module singletons (client app).
 import { createSocketProbe } from '~/utils/socketProbe'
-import { GET_DEADLINE_MS, skipWhileBusy, withDeadline } from '~/utils/requestGuards'
+import { GET_DEADLINE_MS, signInAgain, skipWhileBusy, withDeadline } from '~/utils/requestGuards'
 import { DESK_QUERY, SLIM_QUERY, TABLET_QUERY, provesHardwareKeyboard } from '~/utils/layoutMode'
 import type { AppConfig, AuthStatus, HerdrState, MachineConfig, MachineInfo, NamedSession, Pane, Quotas } from '#shared/types'
 import { LOCAL, splitId } from '#shared/ids'
@@ -408,13 +408,18 @@ export class ApiError extends Error {
 export async function api<T = Record<string, unknown>>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const deadline = body === undefined ? withDeadline(signal, GET_DEADLINE_MS) : null
   const sig = deadline?.signal ?? signal
+  // `manual`: a sign-in proxy's redirect is seen, not followed into the CSP (signInAgain).
   const opts: RequestInit = body === undefined
-    ? { signal: sig }
-    : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: sig }
+    ? { signal: sig, redirect: 'manual' }
+    : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: sig, redirect: 'manual' }
   let r: Response
   let data: Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
   try {
     r = await fetch(path, opts)
+    if (r.type === 'opaqueredirect') {
+      signInAgain()
+      throw new ApiError(t('Signed out by the sign-in proxy: reloading to sign in again'), 0, 'signed_out')
+    }
     // Aborted mid-body (deadline): a failure, not an empty answer (`{}` from the
     // status check would read as "lock off").
     data = await r.json().catch(() => { sig?.throwIfAborted(); return {} })
