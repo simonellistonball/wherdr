@@ -53,6 +53,8 @@ const every = (name: string, ms: number, fn: (doing: (what: string) => void) => 
 }
 
 export default defineNitroPlugin((nitroApp) => {
+  // Homelab fork: project management off (server/middleware/projects-off.ts): none of its passes run.
+  if (!useRuntimeConfig().public.projects) return
   // A project's On state change command, in the background (pmOnState.ts).
   pmStore().onStateChanges((t, states) => { void runOnState({ ...coreAdminDeps(), store: pmStore() }, t, states).catch(() => {}) })
   void repairDoneTasks(pmStore()).catch(() => {})

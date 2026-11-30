@@ -3,6 +3,7 @@
 // notifications, security (passkey), shortcuts, about.
 import type { ThemeDef, ThemeGroup, ThemeMode } from '~/utils/themes'
 import type { TypingSpeed } from '~/utils/typewriter'
+import { projectsOn } from '~/utils/projectsOn'
 import { SETTINGS_ALIASES, SETTINGS_SECTIONS, settingsBack, settingsSectionIcons, settingsSectionLabels } from '~/utils/settingsNav'
 import { CONVERSATION_TABS, conversationTab, type ConversationTab } from '#shared/appLinks'
 import type { SettingsSection } from '~/utils/settingsNav'
@@ -36,6 +37,8 @@ const alias = computed(() => SETTINGS_ALIASES[String(route.query.section)] ?? nu
 const section = computed<SettingsSection | null>(() => alias.value?.section ?? ((SETTINGS_SECTIONS as readonly string[]).includes(String(route.query.section)) ? route.query.section as SettingsSection : null))
 const sections = computed(() => SETTINGS_SECTIONS
   .filter(id => id !== 'shortcuts' || (desk.value && !coarse.value))
+  // Homelab fork: no Projects section while project management is off.
+  .filter(id => id !== 'projects' || projectsOn())
   .map(id => ({ id, label: t(settingsSectionLabels[id]), icon: settingsSectionIcons[id] })))
 const activeSection = computed<SettingsSection | null>(() => {
   if (section.value && sections.value.some(s => s.id === section.value)) return section.value

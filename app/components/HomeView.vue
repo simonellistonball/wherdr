@@ -24,6 +24,7 @@ import { BAR_ALL, barMachineSelection } from '~/utils/machineBar'
 import { type CountGroup, countsTotal, tabCounts } from '~/utils/projectTabs'
 import { individualAgentRows, individualAgentTitle, isIndividualAgentRow } from '~/utils/homeAgentRows'
 import { boardEntry } from '~/utils/boardEntry'
+import { projectsOn } from '~/utils/projectsOn'
 import { groupTaskAgents } from '~/utils/taskAgentRow'
 import type { PmOverview } from '#shared/pm/project'
 const emit = defineEmits<{ search: [] }>()
@@ -344,7 +345,9 @@ onBeforeUnmount(() => {
   unregisterHeaderActions?.()
 })
 // First to fold first.
-const headerFoldable = ['search', 'board']
+// Homelab fork: no Board button while project management is off (utils/projectsOn.ts).
+const pmShown = projectsOn()
+const headerFoldable = pmShown ? ['search', 'board'] : ['search']
 const headerFolded = computed(() => {
   if (!titleRowWidth.value) return new Set<string>()
   const total = headerFoldable.length + 1 + (desk.value ? 1 : 0)
@@ -465,7 +468,7 @@ function resetListWidth() {
       <UTooltip :text="t('New')" :kbds="shortcutKbds('new-space')" :content="{ side: 'right' }">
         <UButton icon="i-lucide-plus" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="t('New')" :disabled="!linkShown || offlineView" @click="newAgent" />
       </UTooltip>
-      <UTooltip :text="tl('Board', 'Tableau')" :content="{ side: 'right' }">
+      <UTooltip v-if="pmShown" :text="tl('Board', 'Tableau')" :content="{ side: 'right' }">
         <UButton icon="i-lucide-square-kanban" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="tl('Board', 'Tableau')" @click="openBoard" />
       </UTooltip>
       <UTooltip :text="t('Settings')" :kbds="shortcutKbds('settings')" :content="{ side: 'right' }">
@@ -495,7 +498,7 @@ function resetListWidth() {
           <UTooltip v-if="!headerFolded.has('search')" :text="tl('Search conversations, tasks, settings and actions')" :kbds="shortcutKbds('search-all')" :disabled="!desk">
             <UButton icon="i-lucide-search" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="tl('Search conversations, tasks, settings and actions')" @click="openSearch" />
           </UTooltip>
-          <UTooltip v-if="!headerFolded.has('board')" :text="tl('Board', 'Tableau')" :disabled="!desk">
+          <UTooltip v-if="pmShown && !headerFolded.has('board')" :text="tl('Board', 'Tableau')" :disabled="!desk">
             <UButton icon="i-lucide-square-kanban" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="tl('Board', 'Tableau')" data-testid="home-board" @click="openBoard" />
           </UTooltip>
           <UTooltip :text="t('Settings')" :kbds="shortcutKbds('settings')" :disabled="!desk">
@@ -556,12 +559,15 @@ function resetListWidth() {
       <!-- Mounted while hidden: each section reads its data, shown once all have. -->
       <div v-show="listShown && !homeSkeleton" data-testid="home-sections">
       <!-- Reviews first: right under Alfred, above a long Coordinators section. -->
+      <!-- Homelab fork: mounted (their reads gate the first load) but hidden while project management is off. -->
+      <div v-show="pmShown" style="display: contents">
       <AlfredRow v-if="st.ok" />
       <NeedsYouCard v-if="st.ok" />
       <ReviewCard v-if="st.ok" />
       <CoordinatorsSection v-if="st.ok" />
 
       <LoginIncidentBanner v-if="st.ok" />
+      </div>
       <OpenNetworkBanner />
       <UpdateBanner v-if="updateBanner" :info="updateBanner" dismissible />
 
@@ -588,7 +594,7 @@ function resetListWidth() {
       </div>
       <p v-else-if="onlineMachines.length && !stateGroups.length" class="machine-empty state-empty">{{ t('No agents yet.') }}</p>
       <!-- No agent row (Alfred and coordinators have their own): the first project's setup, while there is none. -->
-      <HomeSetupHint v-if="st.ok && !stateGroups.length" />
+      <HomeSetupHint v-if="pmShown && st.ok && !stateGroups.length" />
       </div>
       <div v-if="stateAway.length" class="state-away" role="group" :aria-label="tl('Machines not connected', 'Machines non connectées')">
         <div v-for="a in stateAway" :key="a.m.key" class="state-away-item" :class="a.m.status" :data-machine="a.m.key || 'local'"

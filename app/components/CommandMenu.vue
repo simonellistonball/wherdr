@@ -6,6 +6,7 @@
 // the recent conversations and the main actions. Full screen on the phone,
 // square window on a computer; ↑/↓ and Enter on the keyboard.
 import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui'
+import { projectsOn } from '~/utils/projectsOn'
 import type { ConversationHit, ConversationSearchResponse, Pane } from '#shared/types'
 import type { Board } from '#shared/pm/board'
 import { machineOf } from '#shared/ids'
@@ -59,14 +60,17 @@ const hitGroups = computed(() => {
 
 const actions = computed<Item[]>(() => [
   { id: 'new-agent', label: tl('New agent'), icon: 'i-lucide-plus', kbds: shortcutKbds('new-space'), onSelect: () => { close(); newAgentOpen.value = true } },
-  { id: 'new-task', label: tl('New task'), icon: 'i-lucide-list-plus', onSelect: () => go('/board?add=1') },
-  { id: 'review', label: tl('Tasks to review'), icon: 'i-lucide-list-checks', onSelect: () => { close(); showReview() } },
+  // Homelab fork: project management's actions only while it is on (utils/projectsOn.ts).
+  ...(projectsOn() ? [
+    { id: 'new-task', label: tl('New task'), icon: 'i-lucide-list-plus', onSelect: () => go('/board?add=1') },
+    { id: 'review', label: tl('Tasks to review'), icon: 'i-lucide-list-checks', onSelect: () => { close(); showReview() } },
+  ] : []),
   { id: 'notes', label: tl('Notes'), icon: 'i-lucide-notebook-pen', kbds: shortcutKbds('notes'), onSelect: () => { close(); openNotes() } },
   { id: 'shortcuts', label: tl('Keyboard shortcuts'), icon: 'i-lucide-keyboard', kbds: shortcutKbds('help'), onSelect: () => { close(); shortcutsOpen.value = true } },
 ])
 const targetIds = Object.keys(UI_TARGETS) as UiTargetId[]
 const settings = computed<Item[]>(() => [
-  ...SETTINGS_SECTIONS.filter(s => s !== 'shortcuts' || desk.value).map(s => ({ id: `section:${s}`, label: t(settingsSectionLabels[s]), icon: settingsSectionIcons[s], onSelect: () => go(`/settings?section=${s}`) })),
+  ...SETTINGS_SECTIONS.filter(s => (s !== 'shortcuts' || desk.value) && (s !== 'projects' || projectsOn())).map(s => ({ id: `section:${s}`, label: t(settingsSectionLabels[s]), icon: settingsSectionIcons[s], onSelect: () => go(`/settings?section=${s}`) })),
   ...targetIds.filter(id => !projectTarget(id)).map(id => ({ id: `target:${id}`, label: UI_TARGETS[id].label, icon: settingsSectionIcons[id.split('.')[0] as keyof typeof settingsSectionIcons], onSelect: () => go(uiTargetLink(id).slice(1)) })),
   // A project's settings, once per loaded project: "Demo app › Workflow".
   ...(board.value?.projects ?? []).flatMap(p => targetIds.filter(projectTarget).map(id => ({ id: `target:${id}:${p.key}`, label: `${p.name} › ${uiTargetName(id)}`, suffix: p.label || p.key, icon: settingsSectionIcons.projects, onSelect: () => go(uiTargetLink(id, p.key).slice(1)) }))),
@@ -110,7 +114,7 @@ watch(query, () => {
   timer = setTimeout(run, 280)
 })
 watch(open, (v) => {
-  if (v) api<Board>('/api/pm/board').then((b) => { board.value = b }, () => {})
+  if (v && projectsOn()) api<Board>('/api/pm/board').then((b) => { board.value = b }, () => {})
   else { clearTimeout(timer); controller?.abort(); ++sequence; query.value = ''; hits.value = [] }
 }, { immediate: true })
 onUnmounted(() => { clearTimeout(timer); controller?.abort() })

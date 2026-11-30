@@ -28,7 +28,9 @@ export default defineConfig({
           name: 'components',
           include: ['tests/components/**/*.test.ts'],
           environment: 'nuxt',
-          environmentOptions: { nuxt: { domEnvironment: 'happy-dom' } },
+          // Homelab fork: upstream's component tests cover project management, so they run
+          // with it on; tests/components/ProjectsOff.test.ts turns it off.
+          environmentOptions: { nuxt: { domEnvironment: 'happy-dom', overrides: { runtimeConfig: { public: { projects: true } } } } },
           // The first mount builds the Nuxt app: slow on small machines.
           testTimeout: 20000,
           // Scoped CSS of the components whose test checks their look.

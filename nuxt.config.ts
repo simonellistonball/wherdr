@@ -23,7 +23,10 @@ const buildCommit = (() => {
 export default defineNuxtConfig({
   ssr: false,
   // Server and app run on herdr-core only (the demo answers the API itself).
-  runtimeConfig: { public: { core: !demo, version: v3Version(buildCommit) } },
+  // projects (homelab fork): wherdr's own project management, coordinators,
+  // autopilot and Alfred, off; NUXT_PUBLIC_PROJECTS=true at start turns them back on
+  // (server/middleware/projects-off.ts, app/utils/projectsOn.ts).
+  runtimeConfig: { public: { core: !demo, version: v3Version(buildCommit), projects: false } },
   modules: demo ? ['@nuxt/ui'] : ['@nuxt/ui', '@vite-pwa/nuxt'],
   plugins: demo ? ['~/demo/plugin.client'] : [],
   // No server code in the demo build (nothing to prerender against, nothing that
