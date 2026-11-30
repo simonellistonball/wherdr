@@ -1,5 +1,6 @@
 // Global app state: live agents (WebSocket /ws/events), device
 // settings, lock, API calls. Module singletons (client app).
+import { GET_DEADLINE_MS, readDeadline, signInAgain } from '~/utils/requestGuards'
 import { createSocketProbe } from '~/utils/socketProbe'
 import { DESK_QUERY, SIDE_PANEL_QUERY, SLIM_QUERY, TABLET_QUERY, provesHardwareKeyboard } from '~/utils/layoutMode'
 import type { AppConfig, AuthStatus, HerdrState, MachineConfig, MachineInfo, Pane, Quotas } from '#shared/types'
@@ -387,13 +388,26 @@ export class ApiError extends Error {
 
 export async function api<T = Record<string, unknown>>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   if (useRuntimeConfig().public.core && !coreRouteAllowed(path, body === undefined ? 'GET' : 'POST')) throw new Error('Unavailable with herdr-core')
+  // Homelab fork (utils/requestGuards.ts): a GET also ends after GET_DEADLINE_MS, so a
+  // stalled connection cannot keep reads open for ever; `redirect: 'manual'`, so a
+  // sign-in proxy's redirect (Authentik forward auth) is seen, not followed into the CSP.
+  const deadline = body === undefined ? readDeadline(signal, GET_DEADLINE_MS) : null
+  const sig = deadline?.signal ?? signal
   const opts: RequestInit = body === undefined
-    ? { signal }
-    : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal }
-  const r = await fetch(path, opts)
-  // Aborted mid-body (deadline): a failure, not an empty answer (`{}` from the
-  // status check would read as "lock off").
-  const data = await r.json().catch(() => { signal?.throwIfAborted(); return {} })
+    ? { signal: sig, redirect: 'manual' }
+    : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: sig, redirect: 'manual' }
+  let r: Response
+  let data: Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+  try {
+    r = await fetch(path, opts)
+    if (r.type === 'opaqueredirect') {
+      signInAgain()
+      throw new ApiError(tl('Signed out by the sign-in proxy: reloading to sign in again', 'Déconnecté par le proxy de connexion : rechargement pour se reconnecter'), 0, 'signed_out')
+    }
+    // Aborted mid-body (deadline): a failure, not an empty answer (`{}` from the
+    // status check would read as "lock off").
+    data = await r.json().catch(() => { sig?.throwIfAborted(); return {} })
+  } finally { deadline?.done() }
   // Session expired or app locked: back through the passkey, but only once the
   // server confirms it (a single 401 is not enough to drop the user's screen).
   if (r.status === 401 && data.code === 'locked' && !path.startsWith('/api/auth/')) confirmLock()

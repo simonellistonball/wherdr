@@ -1,6 +1,7 @@
 // New app version (redeployment): state of the "Reload" banner,
 // waiting service worker, periodic check of the served build.
 // Pure logic and anti-loop guard: app/utils/appVersion.ts.
+import { GET_DEADLINE_MS } from '../utils/requestGuards'
 import { installedSwAction, isNewBuild } from '../utils/appVersion'
 import { onceEvery } from '../utils/onceEvery'
 
@@ -47,7 +48,7 @@ export function registerServiceWorker() {
 // the same banner as an update found during use; only the user reloads it.
 async function startupBuildCheck() {
   try {
-    const res = await fetch(`/_nuxt/builds/latest.json?${Date.now()}`, { cache: 'no-store' })
+    const res = await fetch(`/_nuxt/builds/latest.json?${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(GET_DEADLINE_MS) })
     if (res.ok && isNewBuild(useRuntimeConfig().app.buildId, await res.json())) markNew()
   } catch { /* offline: the periodic check will catch up */ }
 }
@@ -57,7 +58,7 @@ async function startupBuildCheck() {
 // reload by itself. Offline or same build: nothing. True if a newer build is served.
 export async function offerNewBuild(): Promise<boolean> {
   try {
-    const res = await fetch(`/_nuxt/builds/latest.json?${Date.now()}`, { cache: 'no-store' })
+    const res = await fetch(`/_nuxt/builds/latest.json?${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(GET_DEADLINE_MS) })
     if (!res.ok || !isNewBuild(useRuntimeConfig().app.buildId, await res.json())) return false
   } catch { return false } // offline: the periodic check will catch up
   markNew()
@@ -84,7 +85,7 @@ export async function checkNewVersion() {
   if (newVersionReady.value) return
   wakeCheck.mark()
   try {
-    const res = await fetch(`/_nuxt/builds/latest.json?${Date.now()}`, { cache: 'no-store' })
+    const res = await fetch(`/_nuxt/builds/latest.json?${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(GET_DEADLINE_MS) })
     if (res.ok && isNewBuild(useRuntimeConfig().app.buildId, await res.json())) markNew()
   } catch { /* server unreachable: we will retry */ }
   startup = false

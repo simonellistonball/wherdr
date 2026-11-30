@@ -6,6 +6,7 @@ import { readQuotas, saveQuotas } from '~/utils/offlineCache'
 import { mayReadOffline, readOfflineAccess } from '~/utils/offlineAccess'
 import { claudeInstallCommand, claudeSetupRows } from '~/utils/quotas'
 import { keepIfSame } from '~/utils/keepIfSame'
+import { skipWhileBusy } from '~/utils/requestGuards'
 
 export const quotaNow = ref(Date.now())
 
@@ -27,7 +28,9 @@ export function useQuotaLoader() {
     if (mayReadOffline(readOfflineAccess())) readQuotas().then((q) => { if (!homeQuotas.value) homeQuotas.value = q })
     if (showQuotas.value) reloadQuotas()
     else markHomeLoad('quotas', true)
-    timer = setInterval(() => { if (pageVisible.value && showQuotas.value) reloadQuotas() }, 60000)
+    // Homelab fork: a tick starts nothing while the last read is still out (utils/requestGuards.ts).
+    const tick = skipWhileBusy(reloadQuotas)
+    timer = setInterval(() => { if (pageVisible.value && showQuotas.value) tick() }, 60000)
   })
   onUnmounted(() => { if (timer) clearInterval(timer) })
   watch([pageVisible, showQuotas], ([v, on]) => { if (v && on) reloadQuotas() })
