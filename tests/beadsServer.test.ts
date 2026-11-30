@@ -10,20 +10,28 @@ const rec = (f: string) => readFileSync(new URL(`./recordings/beads-1.3.2/${f}`,
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: '' })
 
 let calls: string[][]
-let qm: ((args: string[]) => RunResult) | null
+let qm: ((args: string[], on?: string) => RunResult) | null
 let terminals: LinkTerminal[]
+let machines: string[]
+let mapText: string | null
+let mapMtime: number
 let now: number
 beforeEach(() => {
   calls = []
   qm = null
   terminals = []
+  machines = ['']
+  mapText = null
+  mapMtime = 1
+  delete process.env.WHERDR_BEADS_MACHINES_FILE
   now = 1_000_000
   setBeadsDeps({
     now: () => now,
-    terminals: async () => terminals,
-    run: async (cmd, args) => {
-      calls.push([cmd, ...args])
-      if (cmd === 'quartermaster') return qm ? qm(args) : { code: 127, stdout: '', stderr: 'quartermaster: not found' }
+    inventory: async () => ({ terminals, machines }),
+    readFile: async () => { if (mapText === null) throw Object.assign(new Error('no file'), { code: 'ENOENT' }); return { text: mapText, mtime: mapMtime } },
+    run: async (cmd, args, _t, on) => {
+      calls.push(on ? [`${cmd}@${on}`, ...args] : [cmd, ...args])
+      if (cmd === 'quartermaster') return qm ? qm(args, on) : { code: 127, stdout: '', stderr: 'quartermaster: not found' }
       if (args[0] === 'where') return ok(rec('where-tree.txt'))
       if (args[0] === 'ready') return ok(rec('ready.json'))
       if (args[0] === 'list') return ok(rec(args.includes('--status=closed') ? 'list-tree-closed.json' : 'list-tree.json'))
@@ -86,7 +94,7 @@ describe('quartermaster', () => {
     await beadQuartermaster('demo-jbq.2', 'resume')
     await expect(beadQuartermaster('demo-jbq.3', 'resolve')).rejects.toThrow('worktree has changes')
     await beadQuartermaster('demo-jbq.3', 'resolve', { force: true })
-    expect(calls.filter(c => c[1] !== 'version')).toEqual([
+    expect(calls.filter(c => c[0] === 'quartermaster' && c[1] !== 'version')).toEqual([
       ['quartermaster', 'dispatch', 'demo-jbq.2', '--agent', 'codex'],
       ['quartermaster', 'resume', 'demo-jbq.2'],
       ['quartermaster', 'resolve', 'demo-jbq.3'],
@@ -103,4 +111,64 @@ describe('quartermaster', () => {
 
 it('reads BEADS_* lines of beads.env only', () => {
   expect(parseBeadsEnv('export BEADS_DIR="/h/.beads"\nPATH=/x\nBEADS_ACTOR=a/b\n')).toEqual({ BEADS_DIR: '/h/.beads', BEADS_ACTOR: 'a/b' })
+})
+
+describe('hub mode (WHERDR_BEADS_MACHINES_FILE)', () => {
+  const MAP = JSON.stringify({ repos: { web: 'basis', api: 'steak' }, default: 'radar' })
+  beforeEach(() => {
+    process.env.WHERDR_BEADS_MACHINES_FILE = '/hub/machines.json'
+    mapText = MAP
+    machines = ['', 'basis', 'steak']
+    qm = (args, on) => (args[0] === 'version' ? (on ? ok('0.7.0') : { code: 127, stdout: '', stderr: 'not here' }) : ok(`${args[0]} ok on ${on}`))
+  })
+
+  it('links agents on every machine, with their machine', async () => {
+    terminals = [{ pane: 'steak~s1:p2', machine: 'steak', name: 'x', cwd: '/w', labels: { 'qm.bead': 'demo-jbq.2', 'qm.branch': 'qm/demo-jbq-2-ship' }, agent: 'claude' }]
+    const l = await beadsList()
+    expect(l.agents).toEqual({ 'demo-jbq.2': 'steak~s1:p2' })
+    expect(l.agentMachines).toEqual({ 'demo-jbq.2': 'steak' })
+    expect(l.machines).toEqual(['', 'basis', 'steak'])
+  })
+
+  it('runs quartermaster on the agent\'s machine first, then the repo\'s, then the default', async () => {
+    terminals = [{ pane: 'steak~s1:p2', machine: 'steak', name: '', cwd: '/w', labels: { 'qm.bead': 'demo-jbq.2' }, agent: 'claude' }]
+    await beadQuartermaster('demo-jbq.2', 'resume') // agent on steak, repo web (basis)
+    await beadQuartermaster('demo-jbq.1', 'dispatch') // repo:web -> basis
+    await beadQuartermaster('demo-fug', 'dispatch') // no repo -> default radar
+    expect(calls.filter(c => c[0]!.startsWith('quartermaster') && c[1] !== 'version')).toEqual([
+      ['quartermaster@steak', 'resume', 'demo-jbq.2'],
+      ['quartermaster@basis', 'dispatch', 'demo-jbq.1'],
+      ['quartermaster@radar', 'dispatch', 'demo-fug'],
+    ])
+    expect(calls.some(c => c[0] === 'quartermaster')).toBe(false) // never on the hub
+  })
+
+  it('says where in the sheet, or why nowhere', async () => {
+    expect((await beadShow('demo-jbq.2')).qm).toEqual({ machine: 'basis', via: 'repo' })
+    mapText = JSON.stringify({ repos: { web: 'basis' }, default: null })
+    mapMtime = 2
+    const d = await beadShow('demo-jbq')
+    expect(d.qm).toEqual({ machine: 'basis', via: 'repo' })
+    // A bead with no repo and no default: hidden, with why.
+    setBeadsDeps({ now: () => now, inventory: async () => ({ terminals: [], machines }), readFile: async () => ({ text: JSON.stringify({ repos: {}, default: null }), mtime: 3 }),
+      run: async (cmd, args, _t, on) => (cmd === 'quartermaster' ? ok('0.7.0') : args[0] === 'show' ? ok(rec('show-child.json').replace('"repo:web"', '"area:x"')) : args[0] === 'list' ? ok('[]') : ok('')) })
+    const none = await beadShow('demo-jbq.2')
+    expect(none.qm).toEqual({ machine: null, reason: 'This bead has no repo: label, and there is no default machine' })
+    expect(none.offers).toEqual({ dispatch: false, resume: false, resolve: false })
+    await expect(beadQuartermaster('demo-jbq.2', 'dispatch')).rejects.toThrow('no default machine')
+  })
+
+  it('a machine where quartermaster does not answer gets no buttons', async () => {
+    qm = () => ({ code: 255, stdout: '', stderr: 'basis: herdr-core: unavailable' })
+    const d = await beadShow('demo-jbq.2')
+    expect(d.qm).toEqual({ machine: null, reason: 'quartermaster does not answer on basis' })
+    expect(d.offers.dispatch).toBe(false)
+  })
+
+  it('an unreadable file shows its error and routes nowhere', async () => {
+    mapText = null
+    const l = await beadsList(true)
+    expect(l.error).toBe('machines file: ENOENT')
+    expect((await beadShow('demo-jbq.2')).qm.machine).toBeNull()
+  })
 })

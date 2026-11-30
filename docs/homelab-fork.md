@@ -56,8 +56,9 @@ children, Close / Reopen, and:
 
 Each quartermaster action is asked first; quartermaster's refusal is shown as it says it.
 
-**The agent at work on a bead** is a herdr-core terminal whose labels name it, looked for in
-this order: a bead label equal to the id; a branch label, or a worktree label's folder name,
+**The agent at work on a bead** is a herdr-core terminal, on any connected machine, whose labels
+name it, looked for in this order: a bead label equal to the id (quartermaster's hc backend
+sets `qm.bead`, `qm.branch` and `qm.worktree`); a branch label, or a worktree label's folder name,
 that is the bead's branch (`<prefix><id with dots as dashes>[-<slug>]`, as quartermaster names
 it); a terminal named after the bead (`hub-ab-7` for `hub-ab.7`); a terminal whose folder is
 named like the bead's branch. Which label keys count is set by the environment (below).
@@ -84,6 +85,42 @@ start: a new image then brings its plugin. A data folder whose `settings.json` h
 `communityPlugins` yet and already holds the plugin turns the switch on by itself the first time
 (upstream's rule); one that says `"0"` stays off until the script or Settings › Plugins changes it.
 
+## Hub mode: one wherdr, many workspaces
+
+One central wherdr (the hub) runs in its own pod with its own hc core, which has no agents;
+each workspace is an hc machine of that core
+(`hc machine add dev@workspace.ws-<name>.svc.cluster.local --name <name>`). bd runs on the hub
+(the shared Dolt hub through `BEADS_DIR`); quartermaster runs on the workspaces.
+
+- **Agents on every machine.** herdr-core's `terminal.list` answers for every connected
+  machine, with `<machine>/tN` addresses, as the app's own inventory reads it; the plugin's
+  links, bead mentions and *Open agent* use those terminals and open the pane the app shows
+  each one in. Once more than one machine is connected, agent chips, graph nodes and *Open
+  agent* name the machine (`Agent · basis`; the hub's own core is `hub`).
+- **quartermaster on the bead's machine.** With `WHERDR_BEADS_MACHINES_FILE` set, Dispatch,
+  Resume, Resolve and the `quartermaster version` probe run on one machine through herdr-core's
+  `machine.exec` (as `hc exec --on <machine>` does), chosen in this order: (a) the machine of
+  the bead's agent; (b) the machine the file gives for the bead's `repo:<name>` label; (c) the
+  file's `default`. With none, the sheet shows no quartermaster button and says why, as it
+  does when quartermaster does not answer there. The confirmation names the machine
+  (*Dispatch hub-ab.7 through quartermaster on basis?*). Without the variable, quartermaster
+  runs on wherdr's own machine, as before.
+- On the workspace, the command runs as `sh -c` with `~/.profile` and
+  `~/.config/wherdr/beads.env` read and `~/.local/bin`, `~/bin`, `~/go/bin`, `/usr/local/bin`
+  put first on `PATH` (a non-interactive SSH shell reads none of them), from the home folder,
+  with a 300 s limit.
+
+The machines file, written by the hub from each machine's `~/.config/quartermaster/config.toml`
+`repos`, is read again whenever its modification time changes:
+
+```json
+{ "repos": { "steak": "basis", "radar": "radar" }, "default": "basis" }
+```
+
+`repos` maps a repo name (the bead's `repo:` label) to an hc machine name; `default` is a
+machine name or `null`. Entries that are not plain names are ignored. A file that cannot be read
+or parsed shows its error on the board and routes nowhere (never to the hub).
+
 ## Environment
 
 The deployment sets:
@@ -99,10 +136,11 @@ The deployment sets:
 | `WHERDR_SKILL` | `off` (used by `bin/wherdr` only; harmless with `node .output/server/index.mjs`). |
 | `BEADS_DIR`, `BEADS_DOLT_*`, `BEADS_ACTOR` | bd's hub settings; also read from `~/.config/wherdr/beads.env` (`BEADS_*` lines). |
 | `WHERDR_BD` | bd's command (default `bd` on `PATH`). |
-| `WHERDR_QUARTERMASTER` | quartermaster's command (default `quartermaster`), or `off`. Its actions show only while `quartermaster version` answers. |
-| `WHERDR_BEADS_BEAD_LABELS` | Label keys naming a terminal's bead (default `bead,quartermaster.bead,qm.bead`). |
-| `WHERDR_BEADS_BRANCH_LABELS` | Label keys naming its branch (default `branch,quartermaster.branch,qm.branch`). |
-| `WHERDR_BEADS_WORKTREE_LABELS` | Label keys naming its worktree folder (default `worktree,quartermaster.worktree,qm.worktree`). |
+| `WHERDR_QUARTERMASTER` | quartermaster's command (default `quartermaster`; in hub mode looked up on the workspace's `PATH`), or `off`. Its actions show only while `quartermaster version` answers on the machine they would run on. |
+| `WHERDR_BEADS_MACHINES_FILE` | Hub mode: the machines file above. Unset: quartermaster runs here. |
+| `WHERDR_BEADS_BEAD_LABELS` | Label keys naming a terminal's bead (default `qm.bead,bead,quartermaster.bead`). |
+| `WHERDR_BEADS_BRANCH_LABELS` | Label keys naming its branch (default `qm.branch,branch,quartermaster.branch`). |
+| `WHERDR_BEADS_WORKTREE_LABELS` | Label keys naming its worktree folder (default `qm.worktree,worktree,quartermaster.worktree`). |
 | `NUXT_PUBLIC_PROJECTS` | Unset (project management off); `true` brings it back. |
 
 `WHERDR_PM_DIR` is upstream's project-management folder (`~/.wherdr/pm`); it does not matter

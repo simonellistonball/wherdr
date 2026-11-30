@@ -108,9 +108,13 @@ function marks(b: Bead): HTMLElement {
     ready && h('span', { class: `${P}-tag ${P}-ready`, title: 'bd ready: nothing open blocks it' }, 'Ready'),
     b.waitsFor.length > 0 && h('span', { class: `${P}-tag ${P}-blocked`, title: `Waits for ${b.waitsFor.join(', ')}` }, 'Blocked'),
     b.status === 'needs_me' && h('span', { class: `${P}-tag ${P}-needs` }, 'Needs you'),
-    agent && h('button', { class: `${P}-tag ${P}-agent`, type: 'button', title: 'Open the agent at work on it', onclick: (e: Event) => { e.stopPropagation(); openAgent(agent) } }, 'Agent'),
+    agent && h('button', { class: `${P}-tag ${P}-agent`, type: 'button', title: 'Open the agent at work on it', onclick: (e: Event) => { e.stopPropagation(); openAgent(agent) } }, `Agent${onMachine(list?.agentMachines[b.id])}`),
   )
 }
+// The machine's name, shown once more than one machine is connected ('' is the hub's own core).
+const multiMachine = () => (list?.machines.length || 0) > 1
+const machineName = (m: string | null | undefined) => (m ? m : 'hub')
+const onMachine = (m: string | null | undefined) => (multiMachine() && m !== null && m !== undefined ? ` · ${machineName(m)}` : '')
 const statusMark = (b: Bead) => h('span', { class: `${P}-st ${P}-st-${b.group}`, title: b.status }, STATUS_MARK[b.status] || '○')
 
 // ---------------------------------------------------------------- overlay
@@ -266,7 +270,7 @@ function renderGraph(): HTMLElement {
     title.textContent = `${b.id} · ${b.title}\n${b.status}${ready ? ' · ready' : ''}${b.waitsFor.length ? ` · waits for ${b.waitsFor.join(', ')}` : ''}`
     node.append(title, s('rect', { width: NODE_W, height: NODE_H, rx: 3 }))
     const id = s('text', { x: 8, y: 17, class: `${P}-node-id` })
-    id.textContent = `${STATUS_MARK[b.status] || '○'} ${b.id}${list!.agents[b.id] ? '  ▶ agent' : ''}`
+    id.textContent = `${STATUS_MARK[b.status] || '○'} ${b.id}${list!.agents[b.id] ? `  ▶ agent${onMachine(list!.agentMachines[b.id])}` : ''}`
     const name = s('text', { x: 8, y: 35, class: `${P}-node-title` })
     name.textContent = b.title.length > 30 ? `${b.title.slice(0, 29)}…` : b.title
     node.append(id, name)
@@ -329,17 +333,19 @@ function fillSheet(el: HTMLElement, d: BeadsShow) {
     .then(() => {
       const msg = sheet?.querySelector(`.${P}-msgline`)
       if (action === 'resolve' && !extra.force && msg?.classList.contains(`${P}-error`)) {
-        msg.append(' ', h('button', { type: 'button', class: `${P}-btn ${P}-danger ${P}-small`, onclick: () => ask(`Force resolve ${d.id}? quartermaster removes its worktree and branch even with changes or an agent there: whatever was not committed and merged is lost.`, 'Force resolve', () => void qm('resolve', { force: true }), true) }, 'Force resolve…'))
+        msg.append(' ', h('button', { type: 'button', class: `${P}-btn ${P}-danger ${P}-small`, onclick: () => ask(`Force resolve ${d.id}${where}? quartermaster removes its worktree and branch even with changes or an agent there: whatever was not committed and merged is lost.`, 'Force resolve', () => void qm('resolve', { force: true }), true) }, 'Force resolve…'))
       }
     })
+  // Where quartermaster runs: named in every confirmation.
+  const where = d.qm.machine === null ? '' : d.qm.machine ? ` on ${d.qm.machine}` : multiMachine() ? ' on the hub' : ''
   const agentPick = h('select', { class: `${P}-select`, 'aria-label': 'Agent' }, h('option', { value: '' }, 'quartermaster’s agent'), ...QM_AGENTS.map(a => h('option', { value: a }, a)))
 
   const actions = h('div', { class: `${P}-row-btns ${P}-pad` },
-    d.agent && h('button', { type: 'button', class: `${P}-btn ${P}-primary`, onclick: () => openAgent(d.agent!) }, 'Open agent'),
+    d.agent && h('button', { type: 'button', class: `${P}-btn ${P}-primary`, onclick: () => openAgent(d.agent!) }, `Open agent${onMachine(d.agentMachine)}`),
     d.offers.dispatch && agentPick,
-    d.offers.dispatch && h('button', { type: 'button', class: `${P}-btn ${P}-primary`, onclick: () => ask(`Dispatch ${d.id} through quartermaster? It claims the bead, opens a worktree and starts an agent on it.`, 'Dispatch', () => void qm('dispatch', agentPick.value ? { agent: agentPick.value } : {})) }, 'Dispatch…'),
-    d.offers.resume && h('button', { type: 'button', class: `${P}-btn`, onclick: () => ask(`Resume ${d.id}? quartermaster restarts its agent in its worktree, continuing its last conversation.`, 'Resume', () => void qm('resume')) }, 'Resume…'),
-    d.offers.resolve && h('button', { type: 'button', class: `${P}-btn`, onclick: () => ask(`Resolve ${d.id}? quartermaster removes its worktree and its merged branch.`, 'Resolve', () => void qm('resolve')) }, 'Resolve…'),
+    d.offers.dispatch && h('button', { type: 'button', class: `${P}-btn ${P}-primary`, onclick: () => ask(`Dispatch ${d.id} through quartermaster${where}? It claims the bead, opens a worktree and starts an agent on it.`, 'Dispatch', () => void qm('dispatch', agentPick.value ? { agent: agentPick.value } : {})) }, 'Dispatch…'),
+    d.offers.resume && h('button', { type: 'button', class: `${P}-btn`, onclick: () => ask(`Resume ${d.id}${where}? quartermaster restarts its agent in its worktree, continuing its last conversation.`, 'Resume', () => void qm('resume')) }, 'Resume…'),
+    d.offers.resolve && h('button', { type: 'button', class: `${P}-btn`, onclick: () => ask(`Resolve ${d.id}${where}? quartermaster removes its worktree and its merged branch.`, 'Resolve', () => void qm('resolve')) }, 'Resolve…'),
     d.group === 'done'
       ? h('button', { type: 'button', class: `${P}-btn`, onclick: () => void edit({ action: 'reopen' }, 'Reopened') }, 'Reopen')
       : h('button', { type: 'button', class: `${P}-btn`, onclick: () => ask(`Close ${d.id}?`, 'Close', () => void edit({ action: 'close' }, 'Closed')) }, 'Close'),
@@ -373,7 +379,9 @@ function fillSheet(el: HTMLElement, d: BeadsShow) {
       h('button', { type: 'button', class: `${P}-btn`, 'aria-label': 'Close', onclick: closeSheet }, '✕')),
     h('h2', { class: `${P}-pad ${P}-sheet-title` }, d.title),
     d.pr && h('p', { class: `${P}-pad` }, h('a', { href: d.pr, target: '_blank', rel: 'noopener noreferrer' }, d.pr)),
-    actions, confirmBox, status,
+    actions,
+    d.qm.machine === null && d.type !== 'epic' && h('p', { class: `${P}-pad ${P}-dim` }, `No quartermaster actions: ${d.qm.reason || 'unavailable'}`),
+    confirmBox, status,
     d.parent && section('Parent', h('ul', { class: `${P}-pad` }, depLink(d.parent, beads.get(d.parent)?.title || '', beads.get(d.parent)?.status || ''))),
     d.deps.some(x => x.type === 'blocks') && section('Waits for', h('ul', { class: `${P}-pad` }, ...d.deps.filter(x => x.type === 'blocks').map(x => depLink(x.id, x.title, x.status)))),
     children.length > 0 && section(`Children (${children.filter(c => c.group === 'done').length}/${children.length} closed)`, h('ul', { class: `${P}-pad` }, ...children.map(c => depLink(c.id, c.title, c.status)))),

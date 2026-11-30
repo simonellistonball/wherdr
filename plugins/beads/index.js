@@ -173,9 +173,12 @@ function marks(b) {
     agent && h("button", { class: `${P}-tag ${P}-agent`, type: "button", title: "Open the agent at work on it", onclick: (e) => {
       e.stopPropagation();
       openAgent(agent);
-    } }, "Agent")
+    } }, `Agent${onMachine(list?.agentMachines[b.id])}`)
   );
 }
+var multiMachine = () => (list?.machines.length || 0) > 1;
+var machineName = (m) => m ? m : "hub";
+var onMachine = (m) => multiMachine() && m !== null && m !== void 0 ? ` \xB7 ${machineName(m)}` : "";
 var statusMark = (b) => h("span", { class: `${P}-st ${P}-st-${b.group}`, title: b.status }, STATUS_MARK[b.status] || "\u25CB");
 function openOverlay(v) {
   if (v) view = v;
@@ -377,7 +380,7 @@ function renderGraph() {
 ${b.status}${ready ? " \xB7 ready" : ""}${b.waitsFor.length ? ` \xB7 waits for ${b.waitsFor.join(", ")}` : ""}`;
     node.append(title, s("rect", { width: NODE_W, height: NODE_H, rx: 3 }));
     const id = s("text", { x: 8, y: 17, class: `${P}-node-id` });
-    id.textContent = `${STATUS_MARK[b.status] || "\u25CB"} ${b.id}${list.agents[b.id] ? "  \u25B6 agent" : ""}`;
+    id.textContent = `${STATUS_MARK[b.status] || "\u25CB"} ${b.id}${list.agents[b.id] ? `  \u25B6 agent${onMachine(list.agentMachines[b.id])}` : ""}`;
     const name = s("text", { x: 8, y: 35, class: `${P}-node-title` });
     name.textContent = b.title.length > 30 ? `${b.title.slice(0, 29)}\u2026` : b.title;
     node.append(id, name);
@@ -453,18 +456,19 @@ function fillSheet(el, d) {
   const qm = (action, extra = {}) => act(() => call("/api/beads/quartermaster", { id: d.id, action, ...extra }), `quartermaster: ${action} ${d.id}`).then(() => {
     const msg = sheet?.querySelector(`.${P}-msgline`);
     if (action === "resolve" && !extra.force && msg?.classList.contains(`${P}-error`)) {
-      msg.append(" ", h("button", { type: "button", class: `${P}-btn ${P}-danger ${P}-small`, onclick: () => ask(`Force resolve ${d.id}? quartermaster removes its worktree and branch even with changes or an agent there: whatever was not committed and merged is lost.`, "Force resolve", () => void qm("resolve", { force: true }), true) }, "Force resolve\u2026"));
+      msg.append(" ", h("button", { type: "button", class: `${P}-btn ${P}-danger ${P}-small`, onclick: () => ask(`Force resolve ${d.id}${where}? quartermaster removes its worktree and branch even with changes or an agent there: whatever was not committed and merged is lost.`, "Force resolve", () => void qm("resolve", { force: true }), true) }, "Force resolve\u2026"));
     }
   });
+  const where = d.qm.machine === null ? "" : d.qm.machine ? ` on ${d.qm.machine}` : multiMachine() ? " on the hub" : "";
   const agentPick = h("select", { class: `${P}-select`, "aria-label": "Agent" }, h("option", { value: "" }, "quartermaster\u2019s agent"), ...QM_AGENTS.map((a) => h("option", { value: a }, a)));
   const actions = h(
     "div",
     { class: `${P}-row-btns ${P}-pad` },
-    d.agent && h("button", { type: "button", class: `${P}-btn ${P}-primary`, onclick: () => openAgent(d.agent) }, "Open agent"),
+    d.agent && h("button", { type: "button", class: `${P}-btn ${P}-primary`, onclick: () => openAgent(d.agent) }, `Open agent${onMachine(d.agentMachine)}`),
     d.offers.dispatch && agentPick,
-    d.offers.dispatch && h("button", { type: "button", class: `${P}-btn ${P}-primary`, onclick: () => ask(`Dispatch ${d.id} through quartermaster? It claims the bead, opens a worktree and starts an agent on it.`, "Dispatch", () => void qm("dispatch", agentPick.value ? { agent: agentPick.value } : {})) }, "Dispatch\u2026"),
-    d.offers.resume && h("button", { type: "button", class: `${P}-btn`, onclick: () => ask(`Resume ${d.id}? quartermaster restarts its agent in its worktree, continuing its last conversation.`, "Resume", () => void qm("resume")) }, "Resume\u2026"),
-    d.offers.resolve && h("button", { type: "button", class: `${P}-btn`, onclick: () => ask(`Resolve ${d.id}? quartermaster removes its worktree and its merged branch.`, "Resolve", () => void qm("resolve")) }, "Resolve\u2026"),
+    d.offers.dispatch && h("button", { type: "button", class: `${P}-btn ${P}-primary`, onclick: () => ask(`Dispatch ${d.id} through quartermaster${where}? It claims the bead, opens a worktree and starts an agent on it.`, "Dispatch", () => void qm("dispatch", agentPick.value ? { agent: agentPick.value } : {})) }, "Dispatch\u2026"),
+    d.offers.resume && h("button", { type: "button", class: `${P}-btn`, onclick: () => ask(`Resume ${d.id}${where}? quartermaster restarts its agent in its worktree, continuing its last conversation.`, "Resume", () => void qm("resume")) }, "Resume\u2026"),
+    d.offers.resolve && h("button", { type: "button", class: `${P}-btn`, onclick: () => ask(`Resolve ${d.id}${where}? quartermaster removes its worktree and its merged branch.`, "Resolve", () => void qm("resolve")) }, "Resolve\u2026"),
     d.group === "done" ? h("button", { type: "button", class: `${P}-btn`, onclick: () => void edit({ action: "reopen" }, "Reopened") }, "Reopen") : h("button", { type: "button", class: `${P}-btn`, onclick: () => ask(`Close ${d.id}?`, "Close", () => void edit({ action: "close" }, "Closed")) }, "Close"),
     h("button", { type: "button", class: `${P}-btn`, onclick: () => {
       graphScope = d.id;
@@ -518,6 +522,7 @@ function fillSheet(el, d) {
     h("h2", { class: `${P}-pad ${P}-sheet-title` }, d.title),
     d.pr && h("p", { class: `${P}-pad` }, h("a", { href: d.pr, target: "_blank", rel: "noopener noreferrer" }, d.pr)),
     actions,
+    d.qm.machine === null && d.type !== "epic" && h("p", { class: `${P}-pad ${P}-dim` }, `No quartermaster actions: ${d.qm.reason || "unavailable"}`),
     confirmBox,
     status,
     d.parent && section("Parent", h("ul", { class: `${P}-pad` }, depLink(d.parent, beads.get(d.parent)?.title || "", beads.get(d.parent)?.status || ""))),

@@ -242,18 +242,22 @@ export function onBeadBranch(branch: string, id: string): boolean {
 
 // The hc terminal labels that tie a terminal to a bead. Each a comma-separated
 // list of label keys (the first present wins), set by env on the server
-// (WHERDR_BEADS_BEAD_LABELS…): quartermaster's hc port decides the names.
+// (WHERDR_BEADS_BEAD_LABELS…). quartermaster's hc backend sets qm.bead (the
+// exact bd id), qm.branch and qm.worktree.
 export interface BeadLabelKeys { bead: string[], branch: string[], worktree: string[] }
 export const DEFAULT_LABEL_KEYS: BeadLabelKeys = {
-  bead: ['bead', 'quartermaster.bead', 'qm.bead'],
-  branch: ['branch', 'quartermaster.branch', 'qm.branch'],
-  worktree: ['worktree', 'quartermaster.worktree', 'qm.worktree'],
+  bead: ['qm.bead', 'bead', 'quartermaster.bead'],
+  branch: ['qm.branch', 'branch', 'quartermaster.branch'],
+  worktree: ['qm.worktree', 'worktree', 'quartermaster.worktree'],
 }
 export function labelKeys(v: string | undefined, fallback: string[]): string[] {
   const keys = (v || '').split(',').map(s => s.trim()).filter(k => /^[\w.:/-]{1,100}$/.test(k))
   return keys.length ? keys : fallback
 }
-export interface LinkTerminal { pane: string, name: string, cwd: string, labels: Record<string, string>, agent: string | null }
+// `machine`: the hc machine the terminal runs on ('' for the hub's own core),
+// the part before the `/` of its core address (`basis/t7`).
+export interface LinkTerminal { pane: string, machine?: string, name: string, cwd: string, labels: Record<string, string>, agent: string | null }
+export const machineOfAddress = (address: string) => (address.includes('/') ? address.split('/')[0]! : '')
 const first = (labels: Record<string, string>, keys: string[]) => keys.map(k => labels[k]).find(v => typeof v === 'string' && v.trim()) || ''
 const baseName = (p: string) => p.replace(/\/+$/, '').split('/').pop() || ''
 // How strongly a terminal is a bead's: 3 its bead label names it, 2 its
@@ -271,19 +275,52 @@ export function terminalMatch(t: LinkTerminal, id: string, keys: BeadLabelKeys):
   return -1
 }
 // The agent at work on each bead: the best match, an agent before a plain shell.
-export function beadAgents(ids: readonly string[], terminals: readonly LinkTerminal[], keys: BeadLabelKeys = DEFAULT_LABEL_KEYS): Record<string, string> {
-  const out: Record<string, string> = {}
+// Terminals of every machine count: one bead's agent may run on any workspace.
+export interface AgentRef { pane: string, machine: string }
+export function beadAgentRefs(ids: readonly string[], terminals: readonly LinkTerminal[], keys: BeadLabelKeys = DEFAULT_LABEL_KEYS): Record<string, AgentRef> {
+  const out: Record<string, AgentRef> = {}
   for (const id of ids) {
-    let best: { pane: string, score: number } | null = null
+    let best: { t: LinkTerminal, score: number } | null = null
     for (const t of terminals) {
       const m = terminalMatch(t, id, keys)
       if (m < 0) continue
       const score = m * 2 + (t.agent ? 1 : 0)
-      if (!best || score > best.score) best = { pane: t.pane, score }
+      if (!best || score > best.score) best = { t, score }
     }
-    if (best) out[id] = best.pane
+    if (best) out[id] = { pane: best.t.pane, machine: best.t.machine || '' }
   }
   return out
+}
+export const beadAgents = (ids: readonly string[], terminals: readonly LinkTerminal[], keys: BeadLabelKeys = DEFAULT_LABEL_KEYS): Record<string, string> =>
+  Object.fromEntries(Object.entries(beadAgentRefs(ids, terminals, keys)).map(([id, r]) => [id, r.pane]))
+
+// ---------------------------------------------------------------- where quartermaster runs
+// Hub mode (WHERDR_BEADS_MACHINES_FILE): wherdr runs on a hub whose core has no
+// agents, each workspace an hc machine, and quartermaster runs on the machine
+// that owns the bead's repo. The file, written by the hub from each machine's
+// quartermaster `repos`: { "repos": { "<repo>": "<machine>" }, "default": "<machine>" | null }.
+export interface MachinesMap { repos: Record<string, string>, default: string | null }
+const MACHINE_NAME_RE = /^[\w.-]{1,64}$/
+export function parseMachinesMap(text: string): MachinesMap {
+  let v: unknown
+  try { v = JSON.parse(text) } catch { throw new Error('machines file: not JSON') }
+  const o = obj(v)
+  if (!o) throw new Error('machines file: not an object')
+  const repos: Record<string, string> = {}
+  for (const [repo, m] of Object.entries(obj(o.repos) || {})) if (REPO_NAME_RE.test(repo) && typeof m === 'string' && MACHINE_NAME_RE.test(m)) repos[repo] = m
+  return { repos, default: typeof o.default === 'string' && MACHINE_NAME_RE.test(o.default) ? o.default : null }
+}
+// The machine quartermaster runs on for a bead: its agent's machine, else its
+// repo's in the map, else the map's default. `machine: null`: nowhere, with why.
+// Without a map (single machine), the hub's own: ''.
+export type QmPlace = { machine: string, via: 'local' | 'agent' | 'repo' | 'default' } | { machine: null, reason: string }
+export function qmPlace(b: Pick<Bead, 'repo'>, agentMachine: string | null, map: MachinesMap | null): QmPlace {
+  if (!map) return { machine: '', via: 'local' }
+  if (agentMachine) return { machine: agentMachine, via: 'agent' }
+  const m = b.repo ? map.repos[b.repo] : undefined
+  if (m) return { machine: m, via: 'repo' }
+  if (map.default) return { machine: map.default, via: 'default' }
+  return { machine: null, reason: b.repo ? `No machine runs quartermaster for repo ${b.repo}` : 'This bead has no repo: label, and there is no default machine' }
 }
 
 // ---------------------------------------------------------------- the tree
@@ -403,14 +440,20 @@ export interface BeadsList {
   beads: Bead[]
   // bd ready's ids.
   ready: string[]
-  // bead id → pane id of the agent at work on it.
+  // bead id → pane id of the agent at work on it, and its hc machine ('' the hub's own).
   agents: Record<string, string>
+  agentMachines: Record<string, string>
+  // The machines connected now (the hub's own first, as ''): names shown when more than one.
+  machines: string[]
   quartermaster: boolean
   at: number
   error?: string
 }
 export interface BeadsShow extends BeadDetails {
   agent: string | null
+  agentMachine: string | null
+  // Where quartermaster's actions run: the machine ('' the hub's own), or why none.
+  qm: { machine: string | null, via?: string, reason?: string }
   // quartermaster's actions on this bead.
   offers: { dispatch: boolean, resume: boolean, resolve: boolean }
 }

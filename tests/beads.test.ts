@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   type LinkTerminal, DEFAULT_LABEL_KEYS, beadAgents, beadMentions, blockGraph, buildTree, cleanLabels, groupOfStatus, labelKeys,
-  labelsArgs, noteArgs, onBeadBranch, parseBeadDetails, parseBeadLists, parseReady, parseWhere, qmOffers,
+  beadAgentRefs, labelsArgs, noteArgs, onBeadBranch, parseMachinesMap, qmPlace, parseBeadDetails, parseBeadLists, parseReady, parseWhere, qmOffers,
 } from '../shared/beads'
 
 const rec = (f: string) => readFileSync(new URL(`./recordings/beads-1.3.2/${f}`, import.meta.url), 'utf8')
@@ -116,5 +116,28 @@ describe('agents and mentions', () => {
     expect(qmOffers({ group: 'working', status: 'in_progress', type: 'task' }, 'p1', true).resume).toBe(false)
     expect(qmOffers({ group: 'done', status: 'closed', type: 'task' }, null, true).resolve).toBe(true)
     expect(qmOffers({ group: 'todo', status: 'open', type: 'task' }, null, false).dispatch).toBe(false)
+  })
+})
+
+describe('hub mode', () => {
+  it('links agents across machines by qm.* labels', () => {
+    const terms: LinkTerminal[] = [
+      { pane: 'basis~s1:p1', machine: 'basis', name: '', cwd: '/w', labels: { 'qm.bead': 'hub-ab.7', 'qm.branch': 'qm/hub-ab-7-x' }, agent: 'claude' },
+      { pane: 'steak~s2:p4', machine: 'steak', name: '', cwd: '/w', labels: { 'qm.worktree': '/home/dev/wt/hub-cd-fix' }, agent: 'codex' },
+    ]
+    expect(beadAgentRefs(['hub-ab.7', 'hub-ab', 'hub-cd'], terms)).toEqual({ 'hub-ab.7': { pane: 'basis~s1:p1', machine: 'basis' }, 'hub-cd': { pane: 'steak~s2:p4', machine: 'steak' } })
+  })
+  it('reads the machines file, dropping bad entries', () => {
+    expect(parseMachinesMap('{"repos":{"web":"basis","bad name":"x","api":"no/slash"},"default":"radar"}')).toEqual({ repos: { web: 'basis' }, default: 'radar' })
+    expect(parseMachinesMap('{"repos":{}}').default).toBeNull()
+    expect(() => parseMachinesMap('[')).toThrow('not JSON')
+  })
+  it('routes: agent machine, repo, default, none; local without a map', () => {
+    const map = { repos: { web: 'basis' }, default: 'radar' }
+    expect(qmPlace({ repo: 'web' }, null, null)).toEqual({ machine: '', via: 'local' })
+    expect(qmPlace({ repo: 'web' }, 'steak', map)).toEqual({ machine: 'steak', via: 'agent' })
+    expect(qmPlace({ repo: 'web' }, null, map)).toEqual({ machine: 'basis', via: 'repo' })
+    expect(qmPlace({ repo: 'maps' }, null, map)).toEqual({ machine: 'radar', via: 'default' })
+    expect(qmPlace({ repo: 'maps' }, null, { repos: {}, default: null })).toEqual({ machine: null, reason: 'No machine runs quartermaster for repo maps' })
   })
 })
