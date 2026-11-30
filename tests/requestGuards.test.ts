@@ -1,6 +1,6 @@
 // app/utils/requestGuards.ts: no poll piles up requests on a stalled connection.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { skipWhileBusy, withDeadline } from '../app/utils/requestGuards'
+import { RELOAD_GAP_MS, signInAgain, skipWhileBusy, withDeadline } from '../app/utils/requestGuards'
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -51,5 +51,16 @@ describe('skipWhileBusy', () => {
     tick(); await new Promise(r => setTimeout(r, 0))
     tick(); await new Promise(r => setTimeout(r, 0))
     expect(calls).toBe(2)
+  })
+})
+
+describe('signInAgain', () => {
+  afterEach(() => { sessionStorage.clear() })
+  it('reloads once, then not again within the gap, then again after it', () => {
+    const reload = vi.fn()
+    expect(signInAgain(1_000_000, reload)).toBe(true)
+    expect(signInAgain(1_000_000 + RELOAD_GAP_MS - 1, reload)).toBe(false)
+    expect(signInAgain(1_000_000 + RELOAD_GAP_MS, reload)).toBe(true)
+    expect(reload).toHaveBeenCalledTimes(2)
   })
 })
