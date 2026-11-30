@@ -12,6 +12,7 @@ Questions and feedback: [Discord](https://discord.gg/ky36WYmtVE); bugs: [GitHub 
 
 ## v3
 
+- [Homelab fork](homelab-fork.md) — This branch's changes: project management and Alfred off, the Beads plugin (board, tree, graph, quartermaster), expandable tool calls, sign-in proxy reload; its environment.
 - [herdr-core](core.md) — How v3 uses hc: inventory, terminals, conversations, creating agents, machines. The reference for what v3 supports.
 - [Overview and architecture](overview.md) — What wherdr does and how it connects to herdr-core.
 - [First launch](quick-start.md) — Build, start and open wherdr v3.

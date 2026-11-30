@@ -1,0 +1,1 @@
+{ "id": "beads", "name": "Beads", "version": "3.2.3-homelab.1", "description": "Beads (bd) board, tree and dependency graph; quartermaster dispatch, resume and resolve; bead links in conversations. Needs the homelab fork's /api/beads routes.", "main": "index.js" }

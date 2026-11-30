@@ -1,0 +1,121 @@
+[
+  {
+    "id": "demo-fug",
+    "title": "Pick a logo",
+    "status": "in_progress",
+    "priority": 2,
+    "issue_type": "task",
+    "assignee": "claude",
+    "created_at": "2026-11-30T16:55:16Z",
+    "updated_at": "2026-11-30T16:55:16Z",
+    "started_at": "2026-11-30T16:55:16Z",
+    "dependency_count": 0,
+    "dependent_count": 0,
+    "comment_count": 0
+  },
+  {
+    "id": "demo-jbq.1.1",
+    "title": "Pick a runner",
+    "status": "open",
+    "priority": 2,
+    "issue_type": "task",
+    "created_at": "2026-11-30T16:55:16Z",
+    "created_by": "alice",
+    "updated_at": "2026-11-30T16:55:16Z",
+    "labels": [
+      "repo:web"
+    ],
+    "dependencies": [
+      {
+        "issue_id": "demo-jbq.1.1",
+        "depends_on_id": "demo-jbq.1",
+        "type": "parent-child",
+        "created_at": "2026-11-30T16:55:16Z",
+        "created_by": "alice",
+        "metadata": "{}"
+      }
+    ],
+    "dependency_count": 0,
+    "dependent_count": 0,
+    "comment_count": 0,
+    "parent": "demo-jbq.1"
+  },
+  {
+    "id": "demo-jbq.2",
+    "title": "Ship the release",
+    "notes": "Changelog drafted",
+    "status": "open",
+    "priority": 2,
+    "issue_type": "task",
+    "created_at": "2026-11-30T16:55:15Z",
+    "created_by": "alice",
+    "updated_at": "2026-11-30T16:55:17Z",
+    "labels": [
+      "repo:web"
+    ],
+    "dependencies": [
+      {
+        "issue_id": "demo-jbq.2",
+        "depends_on_id": "demo-jbq",
+        "type": "parent-child",
+        "created_at": "2026-11-30T16:55:15Z",
+        "created_by": "alice",
+        "metadata": "{}"
+      },
+      {
+        "issue_id": "demo-jbq.2",
+        "depends_on_id": "demo-jbq.1",
+        "type": "blocks",
+        "created_at": "2026-11-30T16:55:15Z",
+        "created_by": "alice",
+        "metadata": "{}"
+      }
+    ],
+    "dependency_count": 1,
+    "dependent_count": 0,
+    "comment_count": 1,
+    "parent": "demo-jbq"
+  },
+  {
+    "id": "demo-jbq",
+    "title": "Release 2.0",
+    "status": "open",
+    "priority": 2,
+    "issue_type": "epic",
+    "created_at": "2026-11-30T16:55:14Z",
+    "updated_at": "2026-11-30T16:55:14Z",
+    "labels": [
+      "repo:web"
+    ],
+    "dependency_count": 0,
+    "dependent_count": 0,
+    "comment_count": 0
+  },
+  {
+    "id": "demo-jbq.1",
+    "title": "Set up CI",
+    "status": "open",
+    "priority": 2,
+    "issue_type": "task",
+    "created_at": "2026-11-30T16:55:14Z",
+    "created_by": "alice",
+    "updated_at": "2026-11-30T16:55:14Z",
+    "labels": [
+      "repo:web"
+    ],
+    "dependencies": [
+      {
+        "issue_id": "demo-jbq.1",
+        "depends_on_id": "demo-jbq",
+        "type": "parent-child",
+        "created_at": "2026-11-30T16:55:14Z",
+        "created_by": "alice",
+        "metadata": "{}"
+      }
+    ],
+    "dependency_count": 0,
+    "dependent_count": 1,
+    "comment_count": 0,
+    "parent": "demo-jbq"
+  }
+]

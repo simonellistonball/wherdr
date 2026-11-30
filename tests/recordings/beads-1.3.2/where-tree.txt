@@ -1,0 +1,3 @@
+/home/user/demo-tree/.beads
+  prefix: demo
+  database: /home/user/demo-tree/.beads/embeddeddolt

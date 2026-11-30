@@ -41,7 +41,9 @@
     "check:leaks": "node scripts/check-leaks.mjs",
     "hooks:install": "git config core.hooksPath .githooks",
     "test:affected": "node scripts/test-affected.mjs",
-    "build:example-plugin": "esbuild docs/examples/plugins/hello-mic/src/index.ts --bundle --format=esm --target=es2020 --outfile=docs/examples/plugins/hello-mic/index.js && esbuild docs/examples/plugins/hello-header/src/index.ts --bundle --format=esm --target=es2020 --outfile=docs/examples/plugins/hello-header/index.js"
+    "build:example-plugin": "esbuild docs/examples/plugins/hello-mic/src/index.ts --bundle --format=esm --target=es2020 --outfile=docs/examples/plugins/hello-mic/index.js && esbuild docs/examples/plugins/hello-header/src/index.ts --bundle --format=esm --target=es2020 --outfile=docs/examples/plugins/hello-header/index.js",
+    "build:beads-plugin": "esbuild plugins/beads/src/index.ts --bundle --format=esm --target=es2020 --outfile=plugins/beads/index.js",
+    "install:beads-plugin": "node plugins/beads/install.mjs"
   },
   "dependencies": {
     "qrcode-terminal": "^0.12.0",
