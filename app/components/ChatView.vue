@@ -847,6 +847,8 @@ const MSGS_UI = { root: 'chat-msgs', viewport: 'hw-jump-vp', autoScroll: 'hw-jum
 const FIRST_UI = { root: 'msg msg-user msg-pending', container: 'msg-c', content: 'msg-bubble' }
 const THINKING_UI = { root: 'omp-thinking', trigger: 'omp-thinking-head', label: 'omp-thinking-label', content: 'omp-thinking-content', body: 'omp-thinking-body' }
 const TOOL_UI = { root: 'tool', trigger: 'tool-trigger', label: 'tool-label', suffix: 'tool-suffix', leading: 'tool-leading' }
+// Homelab fork: a tool with its call known (Claude, Codex) expands to what it did (ToolCallDetail).
+const TOOL_OPEN_UI = { ...TOOL_UI, body: 'tool-body', trailingIcon: 'tool-chev' }
 const TOOL_GROUP_UI = { root: 'tool group', trigger: 'tool-trigger', label: 'tool-label', suffix: 'tool-suffix', leading: 'tool-leading', body: 'tool-body', trailingIcon: 'tool-chev' }
 
 // Re-read of the conversation: every 1.5 s while the agent works or waits on
@@ -2208,7 +2210,19 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
               <div v-else-if="b.k === 'tools'" class="tools" :class="{ live: b.live }">
                 <template v-if="b.list.length <= 3">
                   <template v-for="(tool, j) in b.list" :key="j">
+                    <!-- Homelab fork: with its call known (Claude, Codex), expands to what it did (ToolCallDetail). -->
                     <UChatTool
+                      v-if="tool.call" :open="isOpen(`${b.key}:${j}`)"
+                      :text="toolLabel(tool)" :suffix="toolText(tool)" :icon="toolIcon(tool)"
+                      :loading="b.live && j === b.list.length - 1" :streaming="b.live && j === b.list.length - 1" chevron="trailing"
+                      :ui="TOOL_OPEN_UI"
+                      :class="{ err: tool.error }"
+                      @update:open="setOpen(`${b.key}:${j}`, $event)"
+                    >
+                      <ToolCallDetail v-if="isOpen(`${b.key}:${j}`)" :pane="pane.id" :file="chat.file" :call="tool.call" :live="b.live && j === b.list.length - 1" />
+                    </UChatTool>
+                    <UChatTool
+                      v-else
                       :text="toolLabel(tool)" :suffix="toolText(tool)" :icon="toolIcon(tool)"
                       :loading="b.live && j === b.list.length - 1" :streaming="b.live && j === b.list.length - 1"
                       :ui="TOOL_UI"
@@ -2225,9 +2239,17 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                   @update:open="setOpen(b.key, $event)"
                 >
                   <template v-for="(tool, j) in b.list" :key="j">
-                    <div class="tool-row" :class="{ err: tool.error }">
+                    <button
+                      v-if="tool.call" type="button" class="tool-row tool-row-open" :class="{ err: tool.error, open: isOpen(`${b.key}:${j}`) }"
+                      :aria-expanded="isOpen(`${b.key}:${j}`)" @click="setOpen(`${b.key}:${j}`, !isOpen(`${b.key}:${j}`))"
+                    >
+                      <UIcon :name="toolIcon(tool)" /><b>{{ toolLabel(tool) }}</b><span>{{ toolText(tool) }}</span>
+                      <UIcon :name="isOpen(`${b.key}:${j}`) ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" class="tool-row-chev" />
+                    </button>
+                    <div v-else class="tool-row" :class="{ err: tool.error }">
                       <UIcon :name="toolIcon(tool)" /><b>{{ toolLabel(tool) }}</b><span>{{ toolText(tool) }}</span>
                     </div>
+                    <ToolCallDetail v-if="tool.call && isOpen(`${b.key}:${j}`)" :pane="pane.id" :file="chat.file" :call="tool.call" :live="b.live && j === b.list.length - 1" />
                     <MsgThumbs v-if="tool.images" class="tool-thumbs" :srcs="itemImageSrcs(tool)" :max="TOOL_THUMB_MAX" :offline="readOnly" :dupes="dupeSrcs" />
                   </template>
                 </UChatTool>

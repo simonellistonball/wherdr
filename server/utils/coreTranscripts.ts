@@ -292,6 +292,11 @@ export function createCoreTranscripts(deps: CoreTranscriptDeps) {
       const t = await machineOf(p)
       return t ? t.image(await withBirth(p), file, ref, i) : null
     },
+    // Homelab fork: a tool call expanded (GET /api/chat/tool).
+    toolCall: async (p: TranscriptPane, file: string | null, line: string | null, id: string | null) => {
+      const t = await machineOf(p)
+      return t ? t.toolCall(await withBirth(p), file, line, id) : null
+    },
     forget: (id: string) => { for (const t of machines.values()) void t.then(x => x.forget(id)).catch(() => {}) },
     // Called with every inventory: the Codex claims need each peer's start time.
     async observe(panes: Pane[]) {

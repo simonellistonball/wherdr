@@ -53,6 +53,7 @@ export const transcripts = {
   chat: (p: TranscriptPane, o: Parameters<CoreTranscripts['chat']>[1] = {}) => coreTranscriptsOf().chat(p, o),
   preview: (p: TranscriptPane) => coreTranscriptsOf().preview(p),
   image: (p: TranscriptPane, file: string | null, ref: string | null, i: number) => coreTranscriptsOf().image(p, file, ref, i),
+  toolCall: (p: TranscriptPane, file: string | null, line: string | null, id: string | null) => coreTranscriptsOf().toolCall(p, file, line, id),
   model: (p: TranscriptPane) => coreTranscriptsOf().model(p),
   locate: (p: TranscriptPane) => coreTranscriptsOf().locate(p),
   pendingTool: (p: TranscriptPane) => coreTranscriptsOf().pendingTool(p),

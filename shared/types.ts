@@ -1,4 +1,5 @@
 // Types shared between the server (Nitro) and the app (Vue).
+import type { ToolCallRef } from './toolDetail'
 import type { TabLayout } from './layout'
 import type { CodexStatus } from './codexStatus'
 import type { MaxSessionDays } from './sessionLimit'
@@ -295,6 +296,9 @@ export interface ChatItem {
   job?: { id: string, tool: string, out: string }
   // omp tools: shown the way omp's terminal shows them (see server/utils/ompTools.ts).
   omp?: OmpToolView
+  // Homelab fork: Claude / Codex tools, where to read the call again when it is
+  // expanded (GET /api/chat/tool, shared/toolDetail.ts).
+  call?: ToolCallRef
   // First item of a turn the agent took by itself, not after a message
   // (Claude: a background task's notification).
   own?: boolean
