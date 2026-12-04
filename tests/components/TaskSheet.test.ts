@@ -6,8 +6,8 @@ import TaskSheet from '~/components/TaskSheet.vue'
 import type { TaskHandover, TaskRow } from '#shared/projectsTasks'
 import { cachedAt, hiddenAgents } from '~/composables/useHerdr'
 
-const confirmation = vi.hoisted(() => ({ accepted: true }))
-mockNuxtImport('askConfirm', () => async () => confirmation.accepted)
+const confirmation = vi.hoisted(() => ({ accepted: true, asked: [] as { message: string, action: string }[] }))
+mockNuxtImport('askConfirm', () => async (message: string, action: string) => { confirmation.asked.push({ message, action }); return confirmation.accepted })
 
 // Each action's reply is held until the test lets it go.
 const held: Array<() => void> = []
@@ -1089,4 +1089,185 @@ it('keeps research and conversation badges exclusive for typed tasks', async () 
   expect(w.findAll('.task-chip').map(chip => chip.text())).not.toContain('research')
   expect(w.findAll('.task-chip').map(chip => chip.text())).not.toContain('Conversation')
   w.unmount()
+})
+
+describe('a beads issue', () => {
+  const bead: TaskRow = {
+    id: 'web/demo-fha', repo: 'web', n: 1, state: 'idle', kind: '', stage: 'open', title: 'Ship the release', msg: '', app: '',
+    progress: null, eta: null, pr: '', review: null, reviewRound: 0, research: false, archived: false, queue: null, group: 'todo', backend: 'beads',
+  }
+  it('names it by its id, offers Start and Close, and nothing herdr-projects-only', async () => {
+    const was = startReply
+    startReply = { agent: { value: 'claude', kind: 'claude', place: 'builtin', from: 'wherdr' }, agents: ['claude', 'codex'], slots: null }
+    Object.assign(shown, { stage: 'open', failure: '', failureStage: '' })
+    modelsAsked.length = 0
+    const w = await mountSuspended(TaskSheet, { props: { task: bead, machine: 'a', open: true } })
+    await flushPromises()
+    const buttons = [...document.querySelectorAll('button')].map(b => b.textContent?.trim() || '')
+    expect(document.body.textContent).toContain('demo-fha')
+    expect(buttons.some(t => t.startsWith('Start'))).toBe(true)
+    expect(buttons).toContain('Close')
+    expect(buttons).not.toContain('Archive')
+    expect(buttons).not.toContain('Start after…')
+    expect(buttons).not.toContain('Ask the coordinator')
+    expect(document.body.textContent).toContain('wherdr’s default')
+    // No herdr-projects `models` for a beads Start.
+    expect(modelsAsked).toEqual([])
+    startReply = was
+    Object.assign(shown, { stage: 'approval' })
+    w.unmount()
+  })
+  describe('labels and notes', () => {
+    let info = { id: 'demo-fha', status: 'open', priority: 2, type: 'task', assignee: '', labels: ['repo:web', 'ui'], comments: 0, notes: 'Changelog drafted', hub: true }
+    let edits: Record<string, unknown>[] = []
+    let refuses = false
+    registerEndpoint('/api/tasks/bead', { method: 'POST', handler: async (e) => {
+      const body = await readBody(e)
+      edits.push(body)
+      if (refuses) { setResponseStatus(e, 502); return { error: 'bd refused' } }
+      const labels = [...info.labels.filter(l => !(body.remove || []).includes(l)), ...(body.add || [])]
+      info = { ...info, labels, notes: body.note ? `${info.notes}\n${body.note}` : info.notes }
+      return { ok: true, msg: 'Saved' }
+    } })
+    async function mountBead() {
+      edits = []; refuses = false
+      info = { ...info, labels: ['repo:web', 'ui'], notes: 'Changelog drafted' }
+      registerEndpoint('/api/tasks/details', () => ({ id: 'web/demo-fha', title: 'Ship the release', msg: '', description: '', agent: '', pr: '', branch: '', worktree: '', failure: '', failureStage: '', failureAuth: false, summary: '', pane: null, stage: 'open', bead: info }))
+      const w = await mountSuspended(TaskSheet, { props: { embedded: true, task: bead, machine: 'a', open: true } })
+      await flushPromises()
+      return w
+    }
+    it('shows labels, keeps a hub issue’s repo label, adds and removes the others', async () => {
+      const w = await mountBead()
+      const chips = () => w.findAll('.task-bead-labels .task-wait-chip')
+      expect(chips().map(c => c.text())).toEqual(['repo:web', 'ui'])
+      expect(chips()[0]!.find('button').exists()).toBe(false)
+      await chips()[1]!.get('button').trigger('click')
+      await flushPromises()
+      expect(edits).toEqual([{ machine: 'a', id: 'web/demo-fha', remove: ['ui'] }])
+      await vi.waitFor(() => expect(chips().map(c => c.text())).toEqual(['repo:web']))
+      await w.get('.task-bead-add input').setValue(' bug, needs review ,, repo:web ')
+      await w.get('.task-bead-add').trigger('submit')
+      await flushPromises()
+      expect(edits.at(-1)).toEqual({ machine: 'a', id: 'web/demo-fha', add: ['bug', 'needs review'] })
+      await vi.waitFor(() => expect(chips().map(c => c.text())).toEqual(['repo:web', 'bug', 'needs review']))
+      expect((w.get('.task-bead-add input').element as HTMLInputElement).value).toBe('')
+      w.unmount()
+    })
+    it('appends a note, and keeps the draft and error when bd refuses', async () => {
+      const w = await mountBead()
+      expect(w.get('.task-bead-notes .task-sheet-text').text()).toBe('Changelog drafted')
+      await w.get('.task-bead-notes button').trigger('click')
+      await w.get('.task-bead-notes textarea').setValue('Waiting on the key')
+      refuses = true
+      await w.get('.task-bead-notes form').trigger('submit'); await flushPromises()
+      await vi.waitFor(() => expect(w.get('[role=alert]').text()).toContain('bd refused'))
+      expect(w.get('.task-bead-notes textarea').element.value).toBe('Waiting on the key')
+      refuses = false
+      await w.get('.task-bead-notes form').trigger('submit'); await flushPromises()
+      expect(edits.at(-1)).toEqual({ machine: 'a', id: 'web/demo-fha', note: 'Waiting on the key' })
+      await vi.waitFor(() => expect(w.get('.task-bead-notes .task-sheet-text').text()).toBe('Changelog drafted\nWaiting on the key'))
+      expect(w.find('.task-bead-notes textarea').exists()).toBe(false)
+      w.unmount()
+    })
+    it('is not shown for a herdr-projects task', async () => {
+      const w = await mountSuspended(TaskSheet, { props: { embedded: true, task, machine: 'a', open: true } })
+      await flushPromises()
+      expect(w.find('.task-bead-labels').exists()).toBe(false)
+      expect(w.find('.task-bead-notes').exists()).toBe(false)
+      w.unmount()
+    })
+  })
+  it('dispatches through quartermaster, asked first: nothing is sent when declined', async () => {
+    const was = startReply
+    startReply = { agent: { value: 'claude', kind: 'claude', place: 'quartermaster', from: 'quartermaster' }, agents: ['claude', 'codex'], slots: null, via: 'quartermaster' }
+    Object.assign(shown, { stage: 'open', failure: '', failureStage: '' })
+    const sent: unknown[] = []
+    registerEndpoint('/api/tasks/action', { method: 'POST', handler: async (e) => { sent.push(await readBody(e)); return { ok: true, msg: 'started claude on demo-fha' } } })
+    confirmation.asked.length = 0
+    const w = await mountSuspended(TaskSheet, { props: { task: bead, machine: 'a', open: true } })
+    await flushPromises()
+    const start = document.querySelector<HTMLButtonElement>('.task-start')!
+    expect(start.textContent?.trim()).toBe('Dispatch')
+    expect(document.body.textContent).toContain('quartermaster’s worker agent')
+    confirmation.accepted = false
+    start.click(); await flushPromises()
+    expect(confirmation.asked.at(-1)).toMatchObject({ action: 'Dispatch' })
+    expect(confirmation.asked.at(-1)!.message).toContain('Dispatch demo-fha “Ship the release” to quartermaster?')
+    expect(sent).toEqual([])
+    confirmation.accepted = true
+    start.click(); await flushPromises()
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent).toEqual([{ machine: 'a', id: 'web/demo-fha', action: 'delegate' }])
+    registerEndpoint('/api/tasks/action', { method: 'POST', handler: hold })
+    startReply = was
+    Object.assign(shown, { stage: 'approval' })
+    w.unmount()
+  })
+  it('offers Reopen once closed', async () => {
+    Object.assign(shown, { stage: 'closed', failure: '', failureStage: '' })
+    const w = await mountSuspended(TaskSheet, { props: { task: { ...bead, state: 'done', stage: 'closed', group: 'done' }, machine: 'a', open: true } })
+    await flushPromises()
+    const buttons = [...document.querySelectorAll('button')].map(b => b.textContent?.trim() || '')
+    expect(buttons).toContain('Reopen')
+    expect(buttons).not.toContain('Close')
+    Object.assign(shown, { stage: 'approval' })
+    w.unmount()
+  })
+  describe('quartermaster Resume and Resolve', () => {
+    const base = { id: 'demo-fha', status: 'open', priority: 2, type: 'task', assignee: '', labels: ['repo:web'], comments: 0, notes: '', hub: true }
+    let sent: Record<string, unknown>[] = []
+    let refuse = ''
+    registerEndpoint('/api/tasks/quartermaster', { method: 'POST', handler: async (e) => {
+      const body = await readBody(e)
+      sent.push(body)
+      if (refuse && !body.force) { setResponseStatus(e, 502); return { error: refuse } }
+      return { ok: true, msg: `${body.action}d demo-fha` }
+    } })
+    async function mountWith(info: Record<string, unknown>, row: Partial<TaskRow> = {}) {
+      sent = []; refuse = ''; confirmation.asked.length = 0; confirmation.accepted = true
+      registerEndpoint('/api/tasks/details', () => ({ id: 'web/demo-fha', title: 'Ship the release', msg: '', description: '', agent: '', pr: '', branch: 'tj/demo-fha-ship-the-release', worktree: '/w/demo-fha', failure: '', failureStage: '', failureAuth: false, summary: '', pane: null, stage: info.status, bead: { ...base, ...info } }))
+      const w = await mountSuspended(TaskSheet, { props: { task: { ...bead, ...row }, machine: 'a', open: true } })
+      await flushPromises()
+      return w
+    }
+    const button = (cls: string) => document.querySelector<HTMLButtonElement>(cls)
+    it('offers neither without quartermaster’s say', async () => {
+      const w = await mountWith({})
+      expect(button('.task-resume')).toBeNull()
+      expect(button('.task-resolve')).toBeNull()
+      w.unmount()
+    })
+    it('resumes, asked first: nothing is sent when declined', async () => {
+      const w = await mountWith({ status: 'in_progress', resume: true }, { state: 'running', stage: 'in_progress', group: 'working' })
+      confirmation.accepted = false
+      button('.task-resume')!.click(); await flushPromises()
+      expect(confirmation.asked.at(-1)).toMatchObject({ action: 'Resume' })
+      expect(confirmation.asked.at(-1)!.message).toContain('Resume demo-fha “Ship the release”?')
+      expect(sent).toEqual([])
+      confirmation.accepted = true
+      button('.task-resume')!.click(); await flushPromises()
+      await vi.waitFor(() => expect(sent).toEqual([{ machine: 'a', id: 'web/demo-fha', action: 'resume' }]))
+      w.unmount()
+    })
+    it('resolves a closed bead, and offers Force, asked harder, once quartermaster refuses', async () => {
+      const w = await mountWith({ status: 'closed', resolve: true }, { state: 'done', stage: 'closed', group: 'done' })
+      expect(button('.task-resolve-force')).toBeNull()
+      refuse = 'demo-fha: worktree has uncommitted changes'
+      button('.task-resolve')!.click(); await flushPromises()
+      expect(confirmation.asked.at(-1)).toMatchObject({ action: 'Resolve' })
+      await vi.waitFor(() => expect([...document.querySelectorAll('[role=alert]')].map(e => e.textContent).join('\n')).toContain('uncommitted changes'))
+      expect(sent).toEqual([{ machine: 'a', id: 'web/demo-fha', action: 'resolve' }])
+      await vi.waitFor(() => expect(button('.task-resolve-force')).not.toBeNull())
+      confirmation.accepted = false
+      button('.task-resolve-force')!.click(); await flushPromises()
+      expect(confirmation.asked.at(-1)).toMatchObject({ action: 'Remove it anyway' })
+      expect(confirmation.asked.at(-1)!.message).toContain('lost for good')
+      expect(sent).toHaveLength(1)
+      confirmation.accepted = true
+      button('.task-resolve-force')!.click(); await flushPromises()
+      await vi.waitFor(() => expect(sent.at(-1)).toEqual({ machine: 'a', id: 'web/demo-fha', action: 'resolve', force: true }))
+      w.unmount()
+    })
+  })
 })

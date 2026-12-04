@@ -24,7 +24,11 @@
 // "Start after…" picks tasks to wait for, on any machine the Board reads
 // (`delegate --after`); a task that waits says for what, with "Stop waiting"
 // (`after --clear`), and one in the queue says its place.
-import { canPickAttempt, AFTER_MAX, TASK_QUESTION_MAX, NO_ACTIONS, type StartOptions, type TaskCommand, type TaskDetails, type TaskRow, type TasksReply, finishCase, prNumber, startPlace, taskActions, taskKey } from '#shared/projectsTasks'
+// A hub bead where quartermaster is installed: Resume (its worktree has no
+// agent left) and Resolve (closed: its worktree and merged branch go), both
+// asked first; a Resolve quartermaster refuses (open or dirty) offers Force,
+// asked harder.
+import { canPickAttempt, AFTER_MAX, TASK_QUESTION_MAX, NO_ACTIONS, type QmAction, type StartOptions, type TaskCommand, type TaskDetails, type TaskRow, type TasksReply, finishCase, prNumber, startPlace, taskActions, taskKey } from '#shared/projectsTasks'
 import { taskActivity } from '#shared/taskActivity'
 import AppSheet from './AppSheet.vue'
 import ModelPicker from './ModelPicker.vue'
@@ -69,6 +73,44 @@ async function saveDescription() {
   } catch (e) { if (g === gen) descriptionError.value = (e as Error).message }
   finally { if (g === gen) busy.value = false }
 }
+// A bead's labels and notes (`/api/tasks/bead`): a label added or removed at
+// once, a note appended to its notes. A hub issue's `repo:` label stays: it
+// places the issue on the Board.
+const bead = computed(() => (beads.value && details.value?.id === props.task?.id ? details.value?.bead ?? null : null))
+const labelDraft = ref('')
+const noteDraft = ref('')
+const addingNote = ref(false)
+const beadError = ref('')
+const beadUnavailable = computed(() => busy.value || offlineView.value || props.reachable === false || loading.value || !!error.value || !bead.value)
+const fixedLabel = (l: string) => Boolean(bead.value?.hub) && l.startsWith('repo:')
+// What was typed: one label, or several separated by commas.
+const typedLabels = computed(() => labelDraft.value.split(',').map(l => l.trim()).filter(l => l && !bead.value?.labels.includes(l)))
+async function editBead(change: { add?: string[], remove?: string[], note?: string }, after: () => void) {
+  const task = props.task
+  if (!task || beadUnavailable.value) return
+  const g = gen
+  busy.value = true
+  beadError.value = ''
+  try {
+    const r = await api<{ msg: string }>('/api/tasks/bead', { machine: props.machine, id: task.id, ...change })
+    if (g !== gen) return
+    after()
+    toast(r.msg)
+    await settle(g)
+  } catch (e) { if (g === gen) beadError.value = (e as Error).message }
+  finally { if (g === gen) busy.value = false }
+}
+function addLabels() {
+  const add = typedLabels.value
+  if (add.length) void editBead({ add }, () => { labelDraft.value = '' })
+}
+function removeLabel(l: string) {
+  if (!fixedLabel(l)) void editBead({ remove: [l] }, () => {})
+}
+function addNote() {
+  const note = noteDraft.value.trim()
+  if (note) void editBead({ note }, () => { noteDraft.value = ''; addingNote.value = false })
+}
 const question = ref('')
 const asking = ref(false)
 const error = ref('')
@@ -77,6 +119,10 @@ const busy = ref(false)
 const running = ref<TaskCommand | null>(null)
 // Why the last action failed, kept in the sheet (a toast goes away).
 const actionError = ref('')
+// quartermaster's Resume and Resolve (`/api/tasks/quartermaster`), as the bead's details offer them.
+const qmRunning = ref<QmAction | null>(null)
+// quartermaster refused Resolve (an open agent, a dirty worktree): Force is offered.
+const resolveRefused = ref(false)
 // A failed task's Retry or Start waits for its details (what failed).
 const failure = computed(() => (details.value && details.value.id === props.task?.id ? details.value : null))
 // Archived: as its details (its file) or its row say, until Restore from here.
@@ -146,6 +192,9 @@ const review = computed(() => details.value?.review || props.task?.review || nul
 // Working: an agent running, or the board waiting for CI or for its turn.
 const activity = computed(() => (props.task ? taskActivity(props.task) : null))
 const label = computed(() => (props.task ? taskKey(props.task.id, props.task.repoKey) : ''))
+// A beads issue (shared/beadsTasks.ts): Archive closes it, Restore reopens it,
+// and Start opens an agent on it without waiting for other tasks.
+const beads = computed(() => props.task?.backend === 'beads')
 // Offered when it has an agent to talk to (its pane, as its details name it),
 // or one herdr-projects takes a reply for (`tell`), pane or not.
 const chatShown = computed(() => !archived.value && (Boolean(failure.value?.pane) || actions.value.tell))
@@ -186,7 +235,8 @@ function agentSource(): string {
     case 'task': return tl('Default set on this task', 'Défaut réglé sur cette tâche')
     case 'repo': return tl(`Default from your settings for ${repo}`, `Défaut de tes réglages pour ${repo}`)
     case 'you': return tl('Default from your settings', 'Défaut de tes réglages')
-    case 'builtin': return tl('herdr-projects’ built-in default', 'Défaut intégré de herdr-projects')
+    case 'builtin': return beads.value ? tl('wherdr’s default') : tl('herdr-projects’ built-in default', 'Défaut intégré de herdr-projects')
+    case 'quartermaster': return tl('quartermaster’s worker agent')
     default: return tl(`Default: ${a.from}`, `Défaut : ${a.from}`)
   }
 }
@@ -209,8 +259,11 @@ async function loadStart() {
 
 // Queue: no slot free on the task's board, so Start puts it in the queue, at this place.
 const place = computed(() => startPlace(startOpts.value?.slots))
+// A hub bead on a machine with quartermaster: Start is its dispatch.
+const dispatching = computed(() => beads.value && startOpts.value?.via === 'quartermaster')
 function startLabel(): string {
   const a = startName.value
+  if (dispatching.value) return a ? tl(`Dispatch with ${a}`) : tl('Dispatch')
   if (place.value) return a ? tl(`Queue with ${a}`, `Mettre en file avec ${a}`) : tl('Queue', 'Mettre en file')
   return a ? tl(`Start with ${a}`, `Lancer avec ${a}`) : tl('Start', 'Lancer')
 }
@@ -293,6 +346,10 @@ watch([open, target], ([o]) => {
   editingDescription.value = false
   descriptionDraft.value = ''
   descriptionError.value = ''
+  labelDraft.value = ''
+  noteDraft.value = ''
+  addingNote.value = false
+  beadError.value = ''
   limitOpen.value = false
   limitValue.value = ''
   limitNotice.value = ''
@@ -301,6 +358,8 @@ watch([open, target], ([o]) => {
   running.value = null
   actionError.value = ''
   restored.value = false
+  qmRunning.value = null
+  resolveRefused.value = false
   pick.value = null
   startModel.value = null
   startEffort.value = null
@@ -414,6 +473,8 @@ async function act(action: TaskCommand, after?: string[]) {
     tl(`Stop the agent of “${t.title}”? Its turn ends now; the task stays, and Retry or Start picks it up again.`, `Arrêter l’agent de « ${t.title} » ? Son tour s’arrête maintenant ; la tâche reste, Réessayer ou Lancer la reprend.`),
     tl('Stop the agent', 'Arrêter l’agent'))) return
   if (action === 'finish' && !await askConfirm(finishQuestion(t.title, row.value?.chat), finishLabel(row.value?.chat), 'primary')) return
+  // A bead's Start claims it and opens a worktree and an agent: asked first.
+  if (action === 'delegate' && beads.value && !await askConfirm(beadStartQuestion(t.title), dispatching.value ? tl('Dispatch') : tl('Start'), 'primary')) return
   if (!still(was)) return
   const g = gen
   busy.value = true
@@ -437,6 +498,46 @@ async function act(action: TaskCommand, after?: string[]) {
     await settle(g)
   } catch (e) { failed(e, g) }
   finally { if (g === gen) { busy.value = false; running.value = null } }
+}
+
+const qmShown = computed(() => !offlineView.value && Boolean(bead.value?.resume || bead.value?.resolve))
+function qmQuestion(action: QmAction, force: boolean, title: string): string {
+  const id = bead.value?.id || ''
+  if (action === 'resume') return tl(`Resume ${id} “${title}”? quartermaster restarts its agent in its worktree, continuing its last conversation, on one of the host’s worker slots.`)
+  if (!force) return tl(`Resolve ${id} “${title}”? quartermaster removes its worktree and its merged branch. It refuses while an agent is open there or the worktree has changes.`)
+  return tl(`Force-resolve ${id} “${title}”? quartermaster removes its worktree even though an agent is open there or it has uncommitted or unmerged changes. That work is lost for good: nothing is committed or pushed first.`)
+}
+async function qmAct(action: QmAction, force = false) {
+  const t = props.task
+  if (!t || busy.value || !bead.value) return
+  const was = target()
+  const machine = props.machine
+  const id = bead.value.id
+  const code = force ? [`quartermaster resolve ${id} --force`, details.value?.worktree ? tl(`removes ${details.value.worktree}`) : ''].filter(Boolean).join('\n') : ''
+  const label = action === 'resume' ? tl('Resume') : force ? tl('Remove it anyway') : tl('Resolve')
+  if (!await askConfirm(qmQuestion(action, force, t.title), label, action === 'resume' ? 'primary' : 'error', code)) return
+  if (!still(was)) return
+  const g = gen
+  busy.value = true
+  qmRunning.value = action
+  actionError.value = ''
+  try {
+    const r = await api<{ msg: string }>('/api/tasks/quartermaster', { machine, id: t.id, action, ...(force ? { force: true } : {}) })
+    haptic()
+    if (g === gen) resolveRefused.value = false
+    toast(r.msg || (action === 'resume' ? tl('Resumed') : tl('Resolved')))
+    await settle(g)
+  } catch (e) {
+    failed(e, g)
+    if (action === 'resolve' && !force && g === gen) resolveRefused.value = true
+  } finally { if (g === gen) { busy.value = false; qmRunning.value = null } }
+}
+
+function beadStartQuestion(title: string): string {
+  const id = props.task?.id.split('/')[1] || ''
+  const agent = startProgram.value || tl('its worker agent')
+  if (dispatching.value) return tl(`Dispatch ${id} “${title}” to quartermaster? It claims the bead, opens its worktree and starts ${agent} there, on one of the host’s worker slots.`)
+  return tl(`Start ${agent} on ${id} “${title}”? It opens a worktree for the bead and marks it in progress.`)
 }
 
 // Start after the tasks picked: the board checks them, and says why it refuses.
@@ -604,6 +705,39 @@ function chat() {
           <UButton v-if="!archived" color="neutral" variant="outline" icon="i-lucide-pencil" :disabled="descriptionUnavailable" @click="editDescription">{{ t('Edit description') }}</UButton>
         </template>
       </section>
+      <!-- beads: its labels and notes, as bd keeps them. -->
+      <section v-if="bead" class="task-sheet-block task-bead-labels">
+        <h4>{{ tl('Labels') }}</h4>
+        <p v-if="bead.labels.length" class="task-wait-line">
+          <span v-for="l in bead.labels" :key="l" class="task-wait-chip task-bead-label">
+            {{ l }}<button v-if="!fixedLabel(l)" type="button" class="task-wait-unchoose" :aria-label="tl(`Remove label ${l}`)" :disabled="beadUnavailable" @click="removeLabel(l)"><UIcon name="i-lucide-x" /></button>
+          </span>
+        </p>
+        <p v-else class="task-wait-hint">{{ tl('No labels yet.') }}</p>
+        <form class="task-bead-add" @submit.prevent="addLabels">
+          <UInput
+            v-model="labelDraft" class="w-full" autocapitalize="none" autocorrect="off" :spellcheck="false" enterkeyhint="done" maxlength="400"
+            :placeholder="tl('Add labels, separated by commas')" :aria-label="tl('New labels')" :disabled="beadUnavailable"
+          />
+          <UButton type="submit" color="neutral" variant="outline" icon="i-lucide-plus" :disabled="beadUnavailable || !typedLabels.length">{{ tl('Add') }}</UButton>
+        </form>
+      </section>
+      <section v-if="bead" class="task-sheet-block task-bead-notes">
+        <h4>{{ tl('Notes') }}</h4>
+        <p v-if="bead.notes" class="task-sheet-text">{{ bead.notes }}</p>
+        <p v-else-if="!addingNote" class="task-wait-hint">{{ tl('No notes yet.') }}</p>
+        <form v-if="addingNote" class="sheet-form task-question" @submit.prevent="addNote">
+          <label for="task-bead-note" class="field-label">{{ tl('New note') }}</label>
+          <UTextarea id="task-bead-note" v-model="noteDraft" :disabled="busy" :rows="3" :maxlength="8000" class="w-full" />
+          <p>{{ tl('Added after its notes, as bd note does.') }}</p>
+          <div class="task-sheet-actions">
+            <UButton type="submit" :loading="busy" :disabled="beadUnavailable || !noteDraft.trim()">{{ tl('Add note') }}</UButton>
+            <UButton color="neutral" variant="outline" :disabled="busy" @click="addingNote = false">{{ t('Cancel') }}</UButton>
+          </div>
+        </form>
+        <UButton v-else color="neutral" variant="outline" icon="i-lucide-notebook-pen" :disabled="beadUnavailable" @click="addingNote = true">{{ tl('Add a note') }}</UButton>
+      </section>
+      <p v-if="beadError" class="board-note error" role="alert">{{ beadError }}</p>
       <TaskSettings v-if="!embedded" :machine="machine" :id="task.id" :active="open" :reachable="reachable" />
       <section v-if="details?.plan" class="task-sheet-block">
         <h4>{{ tl('Plan', 'Plan') }}</h4>
@@ -625,7 +759,7 @@ function chat() {
       </section>
       <TaskLimitGauges v-if="details?.limits" :limits="details.limits" />
 
-      <section v-if="!archived" class="task-sheet-block">
+      <section v-if="!archived && !beads" class="task-sheet-block">
         <div class="task-sheet-actions">
           <UButton color="neutral" variant="outline" icon="i-lucide-message-circle-question-mark" :aria-expanded="asking" :disabled="busy || offlineView" @click="asking = !asking">{{ tl('Ask the coordinator', 'Demander au coordinateur') }}</UButton>
           <UButton color="neutral" variant="ghost" :disabled="busy || offlineView" @click="coordinator">{{ tl('Coordinator replies', 'Réponses du coordinateur') }}</UButton>
@@ -651,7 +785,8 @@ function chat() {
         >
           <AgentAvatar v-if="a.id || startOpts?.agent" :agent="a.id || defaultKind" /><span class="task-start-name">{{ a.label }}</span><small v-if="a.isDefault">{{ defaultTag(a) }}</small>
         </button>
-        <span v-if="startOpts && startProgram && !offlineView" class="task-start-model">
+        <!-- A beads Start opens the program with its own model (no herdr-projects `models`). -->
+        <span v-if="startOpts && startProgram && !offlineView && !beads" class="task-start-model">
           <span class="task-start-label">{{ tl('Model', 'Modèle') }}</span>
           <ModelPicker :key="`${target()}|${startProgram}`" v-model:model="startModel" v-model:effort="startEffort" :launch="{ machine, program: startProgram }" />
         </span>
@@ -659,10 +794,10 @@ function chat() {
         <span v-if="needsPick" class="task-start-from task-start-missing" role="status">{{ tl(`${defaultKind} is not installed on this machine: pick another agent to start it.`, `${defaultKind} n’est pas installé sur cette machine : choisis un autre agent pour la lancer.`) }}</span>
         <span v-if="startName" class="task-start-from">{{ tl('For this start only: the default stays.', 'Pour ce lancement seulement : le défaut ne change pas.') }}</span>
       </div>
-      <div v-if="chatShown || actions.approve || actions.delegate || actions.retry || actions.finish || actions.stop || actions.archive || actions.restore" class="task-sheet-actions">
-        <UButton v-if="actions.restore" color="primary" icon="i-lucide-archive-restore" :loading="running === 'restore'" :disabled="busy || offlineView" @click="act('restore')">{{ tl('Restore', 'Restaurer') }}</UButton>
+      <div v-if="qmShown || chatShown || actions.approve || actions.delegate || actions.retry || actions.finish || actions.stop || actions.archive || actions.restore" class="task-sheet-actions">
+        <UButton v-if="actions.restore" color="primary" icon="i-lucide-archive-restore" :loading="running === 'restore'" :disabled="busy || offlineView" @click="act('restore')">{{ beads ? tl('Reopen') : tl('Restore', 'Restaurer') }}</UButton>
         <UButton v-if="actions.delegate" color="primary" :icon="place ? 'i-lucide-list-ordered' : 'i-lucide-play'" class="task-start" :loading="running === 'delegate' && !picking" :disabled="busy || offlineView || needsPick" @click="act('delegate')">{{ startLabel() }}</UButton>
-        <UButton v-if="actions.delegate" color="primary" variant="outline" icon="i-lucide-hourglass" class="task-start-after" :aria-expanded="picking" :disabled="busy || offlineView || needsPick" @click="picking ? closePicker() : openPicker()">{{ tl('Start after…', 'Démarrer après…') }}</UButton>
+        <UButton v-if="actions.delegate && !beads" color="primary" variant="outline" icon="i-lucide-hourglass" class="task-start-after" :aria-expanded="picking" :disabled="busy || offlineView || needsPick" @click="picking ? closePicker() : openPicker()">{{ tl('Start after…', 'Démarrer après…') }}</UButton>
         <UButton v-if="actions.approve" color="primary" icon="i-lucide-check" :loading="busy && !running" :disabled="busy || offlineView" @click="approve">
           {{ task.stage === 'plan' ? tl('Approve plan', 'Accepter le plan') : tl('Approve', 'Approuver') }}
         </UButton>
@@ -676,7 +811,10 @@ function chat() {
           {{ tl('Open the chat', 'Ouvrir la discussion') }}
         </UButton>
         <UButton v-if="actions.stop" color="error" variant="outline" icon="i-lucide-square" :loading="running === 'stop'" :disabled="busy || offlineView" @click="act('stop')">{{ tl('Stop', 'Arrêter') }}</UButton>
-        <UButton v-if="actions.archive" color="neutral" variant="ghost" icon="i-lucide-archive" class="task-archive" :loading="running === 'archive'" :disabled="busy || offlineView" @click="act('archive')">{{ tl('Archive', 'Archiver') }}</UButton>
+        <UButton v-if="qmShown && bead?.resume" color="primary" variant="outline" icon="i-lucide-play" class="task-resume" :loading="qmRunning === 'resume'" :disabled="busy" @click="qmAct('resume')">{{ tl('Resume') }}</UButton>
+        <UButton v-if="qmShown && bead?.resolve" color="neutral" variant="outline" icon="i-lucide-trash-2" class="task-resolve" :loading="qmRunning === 'resolve' && !resolveRefused" :disabled="busy" @click="qmAct('resolve')">{{ tl('Resolve') }}</UButton>
+        <UButton v-if="qmShown && bead?.resolve && resolveRefused" color="error" variant="outline" icon="i-lucide-triangle-alert" class="task-resolve-force" :loading="qmRunning === 'resolve' && resolveRefused" :disabled="busy" @click="qmAct('resolve', true)">{{ tl('Force resolve') }}</UButton>
+        <UButton v-if="actions.archive" color="neutral" variant="ghost" :icon="beads ? 'i-lucide-circle-check' : 'i-lucide-archive'" class="task-archive" :loading="running === 'archive'" :disabled="busy || offlineView" @click="act('archive')">{{ beads ? tl('Close') : tl('Archive', 'Archiver') }}</UButton>
       </div>
       <p v-if="resuming" role="status">{{ tl('Resuming…', 'Reprise…') }}</p>
       <p v-if="limitStopped && embedded" class="task-finish-why">{{ finishWhy }}</p>
@@ -739,4 +877,6 @@ function chat() {
 .task-attempt { border-top: 1px solid var(--line); padding: 12px 0; display: grid; gap: 8px; overflow-wrap: anywhere; }
 .task-question { display: grid; gap: 12px; margin-top: 16px; }
 .task-question p { color: var(--muted); font-size: 13px; }
+.task-bead-label { border-color: var(--line); }
+.task-bead-add { display: flex; gap: 8px; margin-top: 10px; }
 </style>
